@@ -1,4 +1,4 @@
-// Menu popover: grids, finger drawing, stabilizer, sound, (export/backup later), help.
+// Menu popover: grids, finger drawing, stabilizer, sound, export, backup, restore, help.
 import { el, dismissOnOutside } from './dom.js';
 import { TH } from './strings-th.js';
 
@@ -56,7 +56,11 @@ export function mountMenu(api) {
       stabVal.textContent = stab.value;
       change('stabilizer', Number(stab.value));
     });
-    const soon = (label) => el('button', { class: 'row-btn', type: 'button', disabled: true }, el('span', { text: label }), el('span', { class: 'soon', text: M.soon }));
+    const row = (id, label, fn) => {
+      const b = el('button', { class: 'row-btn', id, type: 'button', text: label });
+      b.addEventListener('click', () => { close(); fn(); });
+      return b;
+    };
     const help = el('button', { class: 'row-btn', type: 'button', text: M.help });
     help.addEventListener('click', () => { close(); api.help(); });
     return el('div', { class: 'popover menu-pop', role: 'dialog', 'aria-label': TH.top.menu },
@@ -66,7 +70,10 @@ export function mountMenu(api) {
       el('div', { class: 'row-group' }, el('span', { class: 'row-label', text: M.stabilizer }), el('div', { class: 'slider-row' }, stab, stabVal)),
       toggleRow('sound', M.sound),
       el('div', { class: 'row-sep' }),
-      soon(M.exportPng), soon(M.backup), help);
+      row('menu-export', M.exportPng, () => api.exportPng()),
+      row('menu-backup', M.backup, () => api.backup()),
+      row('menu-restore', M.restore, () => api.restore()),
+      help);
   }
 
   function close() {

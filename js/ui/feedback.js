@@ -34,12 +34,18 @@ export function toast(text, kind = 'info') {
 // ---------- banner (stays until the cause is gone) ----------
 let bannerEl = null;
 
-export function showBanner(text) {
+// action: optional { label, onClick } shown as a button at the right of the banner.
+export function showBanner(text, action) {
   if (!bannerEl) {
     bannerEl = el('div', { id: 'banner', role: 'alert' });
     document.body.appendChild(bannerEl);
   }
-  bannerEl.textContent = text;
+  bannerEl.replaceChildren(el('span', { class: 'banner-text', text }));
+  if (action) {
+    const b = el('button', { class: 'banner-btn', type: 'button', text: action.label });
+    b.addEventListener('click', action.onClick);
+    bannerEl.append(b);
+  }
   bannerEl.hidden = false;
   document.dispatchEvent(new CustomEvent('ps-action', { detail: 'banner' }));
 }

@@ -407,7 +407,7 @@ async function chrome7b(page, tag, errors) {
   await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '6'; s.dispatchEvent(new Event('input', { bubbles: true })); });
   check('stabilizer slider updates settings', (await page.evaluate(() => window.__ps.settings.stabilizer)) === 6);
   await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '3'; s.dispatchEvent(new Event('input', { bubbles: true })); });
-  check('export/backup shown disabled', (await page.locator('.menu-pop .row-btn:disabled').count()) === 2);
+  check('export/backup/restore rows are live (Task 8)', (await page.locator('.menu-pop .row-btn:disabled').count()) === 0 && (await page.locator('.menu-pop .row-btn').count()) === 4);
   if (tag === 'webkit') await shot(page, '7b-menu-webkit.png');
   await page.keyboard.press('Escape');
   check('Escape closes the menu', await page.locator('.menu-pop').count() === 0);
@@ -555,7 +555,7 @@ async function sevenC(label, launcher, contextOpts, tag) {
   await page.locator('.obtn.go').click();
   check('เริ่มวาด closes it and remembers', (await page.locator('#onboard').count()) === 0 && (await page.evaluate(() => localStorage.getItem('ps.onboarded'))) === '1');
   await page.locator('#btn-menu').click();
-  await page.locator('.menu-pop .row-btn:not(:disabled)').click();
+  await page.locator('.menu-pop .row-btn', { hasText: 'ดูวิธีใช้อีกครั้ง' }).click();
   check('menu ดูวิธีใช้อีกครั้ง reopens the guide', await page.locator('#onboard .ob-card').isVisible());
   await page.locator('.obtn.plain').click();
   check('ข้าม skips it', (await page.locator('#onboard').count()) === 0);
@@ -720,7 +720,7 @@ async function noStorage(label, launcher, contextOpts, tag) {
   await page.goto(`${base}/?test=1`);
   await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
   check('storage failure: editor opens directly', (await page.evaluate(() => document.body.dataset.screen)) === 'editor' && await page.locator('#toolbar').isVisible());
-  check('storage failure: banner text is exact and visible', (await page.locator('#banner').textContent()) === BANNER && await page.locator('#banner').isVisible());
+  check('storage failure: banner text is exact and visible', (await page.locator('#banner .banner-text').textContent()) === BANNER && await page.locator('#banner').isVisible());
   check('storage failure: new 32x32 doc in memory', (await page.evaluate(() => `${window.__ps.doc.w}x${window.__ps.doc.h}`)) === '32x32' && (await page.evaluate(() => window.__ps.store)) === null);
   await penStroke(page, [[4, 4], [20, 10]]);
   check('storage failure: drawing still works', (await layerPixels(page)).n > 5);
@@ -754,7 +754,7 @@ async function noStorage(label, launcher, contextOpts, tag) {
   await p2.evaluate(() => { window.__ps.store.saveProject = async () => { const e = new Error('full'); e.kind = 'quota'; throw e; }; });
   await penStroke(p2, [[3, 3], [9, 9]]);
   await p2.waitForTimeout(700);
-  check('quota error on a later save shows the banner', (await p2.locator('#banner').isVisible()) && (await p2.locator('#banner').textContent()) === BANNER);
+  check('quota error on a later save shows the banner', (await p2.locator('#banner').isVisible()) && (await p2.locator('#banner .banner-text').textContent()) === BANNER);
   // failed flush: Home must not drop the doc (finding 2)
   await p2.evaluate(() => { window.__ps.store.saveProject = async () => { const e = new Error('full'); e.kind = 'quota'; throw e; }; });
   const keep = await layerPixels(p2);

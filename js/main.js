@@ -16,6 +16,8 @@ import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
 import { createSound } from './ui/sound.js';
+import { exportPng, backupEntries, restoreFromText, pickRestoreFile } from './ui/files.js';
+import { shouldRegisterSW } from './core/pwa.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
 const settings = loadSettings();
@@ -117,7 +119,14 @@ function relayout() {
 }
 window.addEventListener('resize', relayout);
 const onboarding = createOnboarding();
-const menu = mountMenu({ settings, applySettings, help: () => { onboarding.show(); emit('help'); } });
+// export / backup / restore are defined below (they need the store); the menu calls them lazily
+const menu = mountMenu({
+  settings, applySettings,
+  help: () => { onboarding.show(); emit('help'); },
+  exportPng: () => exportDialog(),
+  backup: () => doBackup(),
+  restore: () => doRestore(),
+});
 const chrome = {
   get doc() { return session.doc; },
   get history() { return session.history; },
@@ -160,6 +169,8 @@ installPressFeedback();
 // ---------- storage, autosave ----------
 let store = null; // null = in-memory mode (storage unavailable): the banner explains, the app keeps working
 let saveBannerShown = false;
+// In memory mode (or when saves fail) "สำรองงาน" is the only way to keep the work.
+const showNoStorageBanner = () => showBanner(TH.banner.noStorage, { label: TH.banner.backup, onClick: () => doBackup() });
 const autosave = createAutosave({
   store: {
     saveProject: (d, t) => store.saveProject(d, t),
@@ -168,7 +179,7 @@ const autosave = createAutosave({
   getDoc: () => (store ? session.doc : null),
   makeThumb: makeThumbDataUrl,
   beforeFlush: () => { if (session.active) commitPending(getCtx); },
-  onError: () => { saveBannerShown = true; showBanner(TH.banner.noStorage); },
+  onError: () => { saveBannerShown = true; showNoStorageBanner(); },
   onSaved: () => { if (saveBannerShown) { saveBannerShown = false; hideBanner(); } },
 });
 attachAutosaveEvents(autosave, { isActive: () => !!store && session.active });
@@ -183,7 +194,84 @@ const home = mountHome(homeEl, {
   getStore: () => store,
   onOpen: (id) => openProject(id),
   onCreate: (opts) => newProject(opts),
+  onBackup: () => doBackup(),
+  onRestore: () => doRestore(),
 });
+
+// ---------- export PNG, backup, restore ----------
+function exportDialog() {
+  if (!session.active) return;
+  commitPending(getCtx);
+  const F = TH.files;
+  const doc = session.doc;
+  const run = async (scale) => {
+    try {
+      const how = await exportPng(doc, scale);
+      if (how !== 'cancelled') toast(F.exported);
+    } catch (err) {
+      console.error('export failed', err);
+      toast(F.exportFail, 'warn');
+    }
+  };
+  openModal({
+    title: F.exportTitle,
+    body: F.exportBody(doc.w, doc.h),
+    actions: [
+      { label: TH.modal.cancel, kind: 'plain' },
+      { label: F.export1x, kind: 'plain', onClick: () => { run(1); } },
+      { label: F.export8x, kind: 'primary', onClick: () => { run(8); } },
+    ],
+  });
+}
+
+// Everything in the store, with the open project replaced by the live copy (so a backup keeps
+// edits even when the last save failed).
+async function gatherBackupEntries() {
+  if (session.active) {
+    commitPending(getCtx);
+    if (store) await autosave.flush();
+  }
+  const entries = [];
+  if (store) {
+    for (const p of await store.listProjects()) {
+      if (session.active && p.id === session.doc.id) continue;
+      try { entries.push({ doc: await store.loadProject(p.id), updatedAt: p.updatedAt }); } catch { /* unreadable: left out */ }
+    }
+  }
+  if (session.active) entries.push({ doc: session.doc, updatedAt: Date.now() });
+  return entries;
+}
+
+let backingUp = false;
+async function doBackup() {
+  if (backingUp) return;
+  backingUp = true;
+  try {
+    const entries = await gatherBackupEntries();
+    if (!entries.length) { toast(TH.files.backupNone, 'warn'); return; }
+    const how = await backupEntries(entries);
+    if (how !== 'cancelled') toast(TH.files.backupDone(entries.length));
+    if (store && document.body.dataset.screen === 'home') await home.refresh();
+  } catch (err) {
+    console.error('backup failed', err);
+    toast(TH.files.backupFail, 'warn');
+  } finally { backingUp = false; }
+}
+
+async function doRestore() {
+  if (!store) { toast(TH.files.restoreNoStore, 'warn'); return; }
+  const file = await pickRestoreFile();
+  if (!file) return;
+  try {
+    if (session.active) await autosave.flush({ commit: true }); // so the list we compare ids with is current
+    const { saved, skipped } = await restoreFromText(await file.text(), store, makeThumbDataUrl);
+    if (!saved) { toast(skipped ? TH.files.restoreFail : TH.files.restoreNone, 'warn'); return; }
+    toast(skipped ? TH.files.restoreSkipped(saved, skipped) : TH.files.restoreDone(saved), skipped ? 'warn' : 'info');
+    if (document.body.dataset.screen === 'home') await home.refresh();
+  } catch (err) {
+    toast(err && err.name === 'PxsError' && err.message ? err.message : TH.files.restoreFail, 'warn');
+  }
+}
 
 // Ask whether to leave when the last save failed. Resolves true = leave anyway.
 function confirmLeave() {
@@ -277,8 +365,13 @@ if (store) {
   setScreen('home');
   await home.refresh();
 } else {
-  showBanner(TH.banner.noStorage);
+  showNoStorageBanner();
   await openDoc(createDoc({ w: 32, h: 32, name: TH.newDocName }));
+}
+
+// ---------- installable + offline (sw.js precaches the app; see core/pwa.js for when it is allowed) ----------
+if ('serviceWorker' in navigator && shouldRegisterSW(location)) {
+  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('service worker not registered', err));
 }
 
 if (new URLSearchParams(location.search).get('test') === '1') {
@@ -289,6 +382,6 @@ if (new URLSearchParams(location.search).get('test') === '1') {
     get history() { return session.history; },
     view, settings, state, sound, store, autosave, onboarding, home,
     get tool() { return state.toolId; },
-    setTool, setColor, openProject, goHome, newProject,
+    setTool, setColor, openProject, goHome, newProject, doBackup, doRestore,
   };
 }

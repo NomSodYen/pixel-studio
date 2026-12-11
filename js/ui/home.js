@@ -3,6 +3,8 @@ import { el, dismissOnOutside } from './dom.js';
 import { icon } from './icons.js';
 import { TH } from './strings-th.js';
 import { openModal, toast } from './feedback.js';
+import { backupDue } from '../core/files.js';
+import { getLastBackupAt } from './files.js';
 
 // ---------- Thai dates ----------
 const MIN = 60000, HOUR = 3600000;
@@ -38,10 +40,29 @@ export function mountHome(root, api) {
   let undismiss = null;
 
   const newBtn = el('button', { class: 'cta', id: 'btn-new', type: 'button', text: H.newProject });
-  const head = el('header', { class: 'home-head' }, el('h1', { class: 'home-title', text: H.title }), el('span', { class: 'spacer' }), newBtn);
+  const backupBtn = el('button', { class: 'cta plain', id: 'btn-backup', type: 'button', text: TH.menu.backup });
+  const restoreBtn = el('button', { class: 'cta plain', id: 'btn-restore', type: 'button', text: TH.menu.restore });
+  backupBtn.addEventListener('click', () => api.onBackup());
+  restoreBtn.addEventListener('click', () => api.onRestore());
+  const head = el('header', { class: 'home-head' }, el('h1', { class: 'home-title', text: H.title }), el('span', { class: 'spacer' }), restoreBtn, backupBtn, newBtn);
   const list = el('ul', { class: 'cards' });
   const empty = el('p', { class: 'home-empty', text: H.empty });
-  root.replaceChildren(head, el('div', { class: 'home-body' }, list, empty));
+  // calm reminder, not an alarm; "ไว้ก่อน" hides it until the app is reopened
+  let remindDismissed = false;
+  const remind = el('div', { class: 'remind', id: 'backup-remind', hidden: true });
+  root.replaceChildren(head, el('div', { class: 'home-body' }, remind, list, empty));
+
+  function renderRemind() {
+    const due = !remindDismissed && backupDue({ hasProjects: projects.length > 0, lastBackupAt: getLastBackupAt() });
+    remind.hidden = !due;
+    remind.replaceChildren();
+    if (!due) return;
+    const go = el('button', { class: 'remind-btn', type: 'button', text: TH.menu.backup });
+    go.addEventListener('click', () => api.onBackup());
+    const later = el('button', { class: 'remind-btn plain', type: 'button', text: TH.files.later });
+    later.addEventListener('click', () => { remindDismissed = true; renderRemind(); });
+    remind.append(el('span', { class: 'remind-text', text: TH.files.remind }), go, later);
+  }
 
   const closePop = () => {
     if (pop) { pop.remove(); pop = null; }
@@ -52,6 +73,7 @@ export function mountHome(root, api) {
     closePop();
     list.replaceChildren();
     empty.hidden = projects.length > 0;
+    renderRemind();
     const now = Date.now();
     for (const p of projects) {
       const thumb = p.thumb

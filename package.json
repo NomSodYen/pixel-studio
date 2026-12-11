@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/unit/",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "pwa": "node tests/pwa.mjs"
   },
   "devDependencies": {
     "playwright": "1.65.1"
