@@ -32,8 +32,8 @@ body {
   font-family: "Thonburi", "Leelawadee UI", "Noto Sans Thai", sans-serif;
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
-  grid-template-rows: 56px auto minmax(0, 1fr) auto 84px;
-  grid-template-areas: "top top" "banner banner" "tool work" "tool sel" "bottom bottom";
+  grid-template-rows: 56px auto minmax(0, 1fr) auto auto 84px;
+  grid-template-areas: "top top" "banner banner" "tool work" "tool sel" "tool frames" "bottom bottom";
   box-sizing: border-box;
   padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
 }
@@ -45,6 +45,31 @@ body {
 #selbar { grid-area: sel; height: 60px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; overflow: hidden; }
 #selbar[hidden] { display: none; }
 body.has-selbar { --selbar-h: 60px; }
+
+/* Character docs only (Task 6): frame strip under the canvas, and an overlay that covers the work area.
+   The overlay sits outside #workspace, so taps on its panels never reach the drawing input. */
+#anim-overlay { grid-area: work; pointer-events: none; position: relative; z-index: 6; min-width: 0; min-height: 0; }
+#anim-overlay > * { pointer-events: auto; }
+#framestrip { grid-area: frames; display: none; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
+body[data-kind="character"] #framestrip { display: flex; }
+.fs-pose, .fs-btn, .fs-feet { background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.fs-pose:active:not(:disabled), .fs-btn:active:not(:disabled), .fs-feet:active, .fs-thumb:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+.fs-group { display: flex; align-items: center; gap: 4px; }
+.fs-pose { width: 56px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 15px; }
+.fs-pose .num { font-size: 11px; color: var(--dust); }
+.fs-pose[aria-pressed="true"], .fs-onion[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
+.fs-pose[aria-pressed="true"] .num { color: var(--bunker); }
+.fs-thumb { position: relative; width: 68px; height: 68px; padding: 0; display: grid; place-items: center; background-color: #9a9a9a; background-image: linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%), linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.fs-thumb canvas { width: 64px; height: 64px; image-rendering: pixelated; display: block; }
+.fs-thumb .num { position: absolute; left: 3px; bottom: 2px; font-size: 11px; color: var(--chalk); text-shadow: 1px 1px 0 #000, -1px 0 0 #000, 0 1px 0 #000; }
+.fs-thumb[aria-pressed="true"] { outline: 3px solid var(--lantern); outline-offset: -3px; }
+.fs-btn { width: 48px; height: 48px; display: grid; place-items: center; padding: 0; }
+.fs-btn:disabled { opacity: 0.4; }
+.fs-feet { height: 48px; min-width: 76px; padding: 0 10px; font-size: 15px; }
+#framestrip [hidden] { display: none; }
+.feet-pop { display: flex; flex-direction: column; gap: 4px; width: 200px; animation-name: pop-in-up; }
+@keyframes pop-in-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (orientation: portrait) { .fs-thumbs { order: 3; } }
 
 #workspace {
   grid-area: work;
@@ -69,7 +94,7 @@ body.has-selbar { --selbar-h: 60px; }
   position: fixed;
   top: calc(56px + var(--safe-t));
   right: 0;
-  bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px));
+  bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px) + var(--strip-h, 0px));
   width: 280px;
   background: var(--cloth);
   box-shadow: -4px 0 0 var(--cloth-lo);
@@ -89,7 +114,7 @@ body.has-selbar { --selbar-h: 60px; }
     width: auto;
     height: auto;
     max-height: 50%;
-    bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px));
+    bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px) + var(--strip-h, 0px));
     box-shadow: 0 -4px 0 var(--cloth-lo);
     transform: translateY(100%);
   }
@@ -248,7 +273,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 30px; background: v
 }
 
 /* ---------- Task 7c: screens, home, sheets, modal, banner, onboarding ---------- */
-body:not([data-screen="editor"]) > :is(#topbar, #toolbar, #workspace, #bottombar, #drawer, #selbar) { display: none; }
+body:not([data-screen="editor"]) > :is(#topbar, #toolbar, #workspace, #bottombar, #drawer, #selbar, #framestrip, #anim-overlay) { display: none; }
 body:not([data-screen="home"]) > #home { display: none; }
 .dissolve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; image-rendering: pixelated; }
 

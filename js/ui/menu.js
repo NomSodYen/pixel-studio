@@ -2,7 +2,7 @@
 import { el, dismissOnOutside } from './dom.js';
 import { TH } from './strings-th.js';
 
-export const DEFAULT_SETTINGS = { pixelGrid: true, tileGrid: 0, fingerDraw: false, stabilizer: 3, sound: true };
+export const DEFAULT_SETTINGS = { pixelGrid: true, tileGrid: 0, fingerDraw: false, stabilizer: 3, sound: true, onion: true };
 const KEY = 'ps.settings';
 
 export function loadSettings() {

@@ -12,7 +12,8 @@ import { mountSelbar, SELBAR_H } from './ui/selbar.js';
 import { mountPalette } from './ui/palette-panel.js';
 import { mountLayers } from './ui/layers-panel.js';
 import { mountTopbar } from './ui/topbar.js';
-import { mountMenu, loadSettings } from './ui/menu.js';
+import { mountMenu, loadSettings, saveSettings } from './ui/menu.js';
+import { mountAnimStrip } from './ui/anim-strip.js';
 import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
@@ -33,9 +34,21 @@ view.setDoc(session.doc);
 
 const emit = (name) => document.dispatchEvent(new CustomEvent('ps-action', { detail: name }));
 
+// Onion skin: the previous frame of a character doc, drawn faint under the open frame.
+function refreshOnion() {
+  const d = session.doc;
+  let img = null;
+  if (settings.onion && animLib.isCharacter(d)) {
+    const prev = animLib.prevFrameKey(d, d.frame);
+    if (prev) img = animLib.frameImage(d, prev, { useOpacity: true });
+  }
+  view.onion = img;
+}
+
 function applySettings() {
   view.showGrid = !!settings.pixelGrid;
   view.tileGrid = settings.tileGrid || 0;
+  refreshOnion();
   view.redraw();
 }
 applySettings();
@@ -176,6 +189,36 @@ const chrome = {
 mountToolbar(document.getElementById('toolbar'), chrome);
 mountTopbar(document.getElementById('topbar'), chrome);
 mountLayers(drawerEl, chrome);
+
+// Frame strip + onion skin (character docs). runFrameOp: every frame op replaces or deletes cels, so a live
+// stroke is cancelled and a floating selection folded in BEFORE the op runs.
+function runFrameOp(fn) {
+  if (!session.active || !animLib.isCharacter(session.doc)) return null;
+  input.cancelStroke();
+  commitPending(getCtx);
+  const r = fn(session.doc);
+  if (r.blocked) toast(TH.anim.blocked[r.blocked] || TH.blocked.linked, 'warn');
+  if (r.patch) session.history.push(r.patch); // onChange repaints and emits 'history'
+  if (r.moved !== undefined) {
+    if (r.moved || r.skipped) toast(TH.anim.feetDone(r.moved, r.skipped), r.skipped ? 'warn' : 'info');
+    else if (!r.blocked) toast(TH.anim.feetNone);
+  }
+  return r;
+}
+const strip = mountAnimStrip(document.getElementById('framestrip'), {
+  getDoc: () => session.doc,
+  gotoFrame: (key) => gotoFrame(key),
+  runOp: runFrameOp,
+  settings,
+  saveSettings: () => { saveSettings(settings); applySettings(); },
+  openGrid: () => {}, // the all-directions grid arrives with Task 9; its button stays hidden until then
+});
+document.addEventListener('ps-action', (e) => {
+  if (e.detail === 'frame' || e.detail === 'history' || e.detail === 'project-open') {
+    refreshOnion();
+    strip.update();
+  }
+});
 // registered after the layers panel so the drawer has re-rendered before we measure it
 document.addEventListener('ps-action', (e) => {
   if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer' || e.detail === 'banner') relayout();

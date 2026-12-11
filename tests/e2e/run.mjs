@@ -618,10 +618,117 @@ async function charStore(b) {
   }
 }
 
+async function charStrip(b) {
+  console.log(`-- charStrip frame strip, frame buttons, onion skin (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'strip' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const frame = () => page.evaluate(() => window.__ps.doc.frame);
+  const undoN = () => page.evaluate(() => window.__ps.history.undoStack.length);
+  const thumb = (k) => page.locator(`#framestrip [data-frame="${k}"]`);
+  check('strip is visible for a character', await page.locator('#framestrip').isVisible());
+  check('strip shows five pose buttons with counts', (await page.locator('#framestrip [data-pose]').count()) === 5);
+  check('and four thumbnails for idle/down', (await page.locator('#framestrip [data-frame]').count()) === 4);
+
+  // draw across frames
+  await pen(page, [[4, 6], [12, 6]]);
+  const f0 = await celPixels(page, 'idle/down/0');
+  await thumb('idle/down/1').click();
+  check('thumbnail 1 opens idle/down/1', (await frame()) === 'idle/down/1');
+  await pen(page, [[4, 10], [12, 10]]);
+  const f1 = await celPixels(page, 'idle/down/1');
+  check('each frame holds its own stroke', f0.length === 9 && f1.length === 9 && !same(f0, f1));
+
+  // onion skin on frame 1 shows frame 0
+  const onion = await page.evaluate(() => {
+    const v = window.__ps.view, d = window.__ps.doc;
+    if (!v.onion) return null;
+    const ref = window.__ps.animLib.frameImage(d, 'idle/down/0', { useOpacity: true });
+    return { same: v.onion.data.length === ref.data.length && v.onion.data.every((c, i) => c === ref.data[i]), alpha: v.onionAlpha };
+  });
+  check('view.onion equals frame 0 on frame 1', !!onion && onion.same && onion.alpha === 0.3, JSON.stringify(onion));
+  const sample = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const cv = document.getElementById('canvas'), v = window.__ps.view.view, dpr = devicePixelRatio;
+    const g = cv.getContext('2d');
+    const x = Math.round((v.panX + 8.5 * v.zoom) * dpr), y = Math.round((v.panY + 6.5 * v.zoom) * dpr);
+    resolve(Array.from(g.getImageData(x, y, 1, 1).data).join(','));
+  }))));
+  const withOnion = await sample();
+  await page.locator('#framestrip .onion-sw').click();
+  check('onion switch off -> view.onion is null', (await page.evaluate(() => window.__ps.view.onion)) === null);
+  const without = await sample();
+  check('a pixel only frame 0 colours differs between onion on and off', withOnion !== without, `${withOnion} vs ${without}`);
+  await page.locator('#framestrip .onion-sw').click();
+  check('onion switch on again restores it', (await page.evaluate(() => !!window.__ps.view.onion)));
+
+  // copy previous frame and undo
+  await thumb('idle/down/2').click();
+  check('frame 2 starts empty', (await celPixels(page, 'idle/down/2')).length === 0);
+  const n0 = await undoN();
+  await page.locator('#framestrip [data-op="copy"]').click();
+  check('copy previous: frame 2 equals frame 1', same(await celPixels(page, 'idle/down/2'), f1));
+  check('copy previous is one undo step', (await undoN()) === n0 + 1);
+  await twoFingerTap(page);
+  check('two-finger tap makes frame 2 empty again', (await celPixels(page, 'idle/down/2')).length === 0);
+  await thumb('idle/down/0').click();
+  check('copy previous is disabled on the first frame', await page.locator('#framestrip [data-op="copy"]').isDisabled());
+  check('swap left is disabled on the first frame', await page.locator('#framestrip [data-op="swapL"]').isDisabled());
+
+  // pose buttons
+  await page.locator('#framestrip [data-pose="walk"]').click();
+  check('เดิน goes to walk/down/0', (await frame()) === 'walk/down/0');
+  await page.locator('#framestrip [data-pose="idle"]').click();
+  check('ยืน goes back to idle/down/0', (await frame()) === 'idle/down/0');
+
+  // swap, clear: one undo step each
+  await thumb('idle/down/1').click();
+  const n1 = await undoN();
+  await page.locator('#framestrip [data-op="swapR"]').click();
+  check('swap right moves the open frame to 2 and its pixels with it', (await frame()) === 'idle/down/2' && same(await celPixels(page, 'idle/down/2'), f1) && (await celPixels(page, 'idle/down/1')).length === 0);
+  check('swap is one undo step', (await undoN()) === n1 + 1);
+  await page.locator('#framestrip [data-op="swapL"]').click();
+  check('swap left brings it back to 1', (await frame()) === 'idle/down/1' && same(await celPixels(page, 'idle/down/1'), f1));
+  await page.locator('#framestrip [data-op="clear"]').click();
+  check('clear empties the open frame in one step', (await celPixels(page, 'idle/down/1')).length === 0 && (await undoN()) === n1 + 3);
+  check('clear is disabled on an empty frame', await page.locator('#framestrip [data-op="clear"]').isDisabled());
+  await twoFingerTap(page);
+  check('undo restores the cleared frame', same(await celPixels(page, 'idle/down/1'), f1));
+
+  // align feet from the popover
+  const n2 = await undoN();
+  await page.locator('#framestrip .feet-btn').click();
+  check('the feet popover opens', (await page.locator('.feet-pop').count()) === 1);
+  await page.locator('.feet-pop [data-feet="frame"]').click();
+  const rows = await celPixels(page, 'idle/down/1');
+  check('align feet (this frame) lands the feet on row 29 in one undo step', Math.max(...rows.map((i) => Math.floor(i / 32))) === 29 && (await undoN()) === n2 + 1, rows.slice(-2).join());
+  check('the popover closes after choosing', (await page.locator('.feet-pop').count()) === 0);
+  await thumb('idle/down/0').click();
+  const n3 = await undoN();
+  await page.locator('#framestrip .feet-btn').click();
+  await page.locator('.feet-pop [data-feet="pose"]').click();
+  const r0 = await celPixels(page, 'idle/down/0');
+  check('align feet (whole pose) is one undo step and moves frame 0 too', Math.max(...r0.map((i) => Math.floor(i / 32))) === 29 && (await undoN()) === n3 + 1);
+
+  // Review Focus 1: a stroke in progress does not follow the user to the next frame
+  const a0 = await celPixels(page, 'idle/down/0');
+  const a1 = await celPixels(page, 'idle/down/1');
+  const n4 = await undoN();
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 7, px: 5, py: 15 });
+  await fire(page, { type: 'pointermove', pointerType: 'pen', id: 7, px: 10, py: 15 });
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/1'));
+  await fire(page, { type: 'pointerup', pointerType: 'pen', id: 7, px: 10, py: 15 });
+  check('gotoFrame mid-stroke: frame 1 got no pixels', same(await celPixels(page, 'idle/down/1'), a1));
+  check('frame 0 has no partial stroke', same(await celPixels(page, 'idle/down/0'), a0));
+  check('and no history entry was added', (await undoN()) === n4);
+
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

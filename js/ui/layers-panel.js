@@ -124,7 +124,7 @@ export function mountLayers(root, api) {
     render();
   });
 
-  document.addEventListener('ps-action', (e) => { if (e.detail === 'history' || e.detail === 'layer' || e.detail === 'project-open') render(); });
+  document.addEventListener('ps-action', (e) => { if (e.detail === 'history' || e.detail === 'layer' || e.detail === 'frame' || e.detail === 'project-open') render(); });
   render();
   return { render };
 }

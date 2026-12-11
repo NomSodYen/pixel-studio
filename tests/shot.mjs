@@ -784,10 +784,72 @@ async function noStorage(label, launcher, contextOpts, tag) {
   await b2.close();
 }
 
+// Task 6: character editor. Strip touch targets, strip inside the viewport, integer zoom, image docs unchanged.
+async function charShots(label, launcher, contextOpts, file, tag) {
+  console.log(`== char ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  // an image doc first: no strip at all, canvas exactly as release 1
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img' }));
+  const img = await page.evaluate(() => {
+    const s = document.getElementById('framestrip'), a = document.getElementById('anim-overlay');
+    return { strip: s ? getComputedStyle(s).display : 'missing', kind: document.body.dataset.kind, overlay: !!a, rows: getComputedStyle(document.body).gridTemplateRows.split(' ').length };
+  });
+  check(`${tag}: image doc hides the frame strip`, img.strip === 'none' && img.kind === 'image' && img.overlay, JSON.stringify(img));
+  const imgZoom = await page.evaluate(() => window.__ps.view.view.zoom);
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'hero' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+  await swatch(page, 14);
+  await penStroke(page, [[10, 12], [16, 8], [22, 12], [22, 26], [10, 26], [10, 12]]);
+  await page.locator('#framestrip [data-frame="idle/down/1"]').click();
+  await swatch(page, 23);
+  await penStroke(page, [[12, 14], [20, 14], [20, 24], [12, 24]]);
+  await page.waitForTimeout(300);
+  const r = await page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const strip = document.getElementById('framestrip').getBoundingClientRect();
+    const btns = [...document.querySelectorAll('#framestrip button')].filter((b) => b.offsetParent !== null).map((b) => {
+      const q = b.getBoundingClientRect();
+      return { n: b.dataset.pose || b.dataset.op || b.dataset.frame || b.className, w: q.width, h: q.height, r: q.right, b: q.bottom, l: q.left };
+    });
+    const ws = document.getElementById('workspace').getBoundingClientRect();
+    return { vw, vh, strip: { l: strip.left, r: strip.right, t: strip.top, b: strip.bottom }, btns, zoom: window.__ps.view.view.zoom, ws: { b: ws.bottom, t: ws.top }, sw: document.documentElement.scrollWidth };
+  });
+  const small = r.btns.filter((b) => b.w < 43.5 || b.h < 43.5);
+  check(`${tag}: ${r.btns.length} visible strip buttons`, r.btns.length >= 12, String(r.btns.length));
+  check(`${tag}: every strip button is at least 44x44`, small.length === 0, JSON.stringify(small));
+  check(`${tag}: strip right edge is inside the viewport`, r.strip.r <= r.vw + 0.5 && r.strip.l >= 0 && r.btns.every((b) => b.r <= r.vw + 0.5 && b.l >= -0.5), JSON.stringify(r.strip));
+  check(`${tag}: strip bottom stays above the palette bar and in the viewport`, r.strip.b <= r.vh && r.strip.t >= r.ws.b - 1, JSON.stringify(r));
+  check(`${tag}: no horizontal overflow`, r.sw <= r.vw, String(r.sw));
+  check(`${tag}: zoom is an integer >= 4`, Number.isInteger(r.zoom) && r.zoom >= 4, `zoom=${r.zoom}`);
+  check(`${tag}: onion skin is showing on frame 1`, await page.evaluate(() => !!window.__ps.view.onion));
+  check(`${tag}: ▦ grid button stays hidden`, await page.evaluate(() => { const g = document.querySelector('#framestrip .grid-btn'); return !g || g.offsetParent === null; }));
+  await shot(page, file);
+  check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
+  // back to an image doc: the strip disappears again and the fit is the release-1 fit
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img2' }));
+  const back = await page.evaluate(() => ({ s: getComputedStyle(document.getElementById('framestrip')).display, z: window.__ps.view.view.zoom }));
+  check(`${tag}: image doc after a character has no strip and the same zoom`, back.s === 'none' && back.z === imgZoom, JSON.stringify({ back, imgZoom }));
+  await browser.close();
+}
+
 try {
   await run('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, '7a-chromium.png', 'chromium');
   await run('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, '7a-webkit.png', 'webkit');
   await portrait();
+  await charShots('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'char-landscape.png', 'char landscape');
+  await charShots('webkit iPad Pro 11 portrait', webkit, { ...devices['iPad Pro 11'] }, 'char-portrait.png', 'char portrait');
   await sevenC('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
   await sevenC('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
   await noStorage('chromium', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');

@@ -30,6 +30,10 @@ export class CanvasView {
     this._docDirty = true;
     this._dirty = true;
     this._autoFit = true; // keep the doc fitted+centered until the user pans/zooms
+    this._onion = null; // PixelImage of the previous frame (character docs), drawn faint under the document
+    this.onionAlpha = 0.3;
+    this._onionDirty = false;
+    this._onionCanvas = document.createElement('canvas');
     this._off = document.createElement('canvas');
     this._offG = this._off.getContext('2d');
     this._raf = 0;
@@ -48,6 +52,13 @@ export class CanvasView {
     this._selection = v;
     this._dirty = true;
     if (!same && this.onSelection) this.onSelection(v);
+  }
+
+  get onion() { return this._onion; }
+  set onion(img) {
+    this._onion = img || null;
+    this._onionDirty = true;
+    this._dirty = true;
   }
 
   setDoc(doc) {
@@ -180,6 +191,19 @@ export class CanvasView {
       for (let c = c0 + (((c0 + r) & 1) ? 0 : 1); c < c1; c += 2) {
         g.fillRect(panX + c * cell, panY + r * cell, cell, cell);
       }
+    }
+
+    // onion skin: the previous frame, faint, over the checkerboard and under the document
+    if (this._onion) {
+      if (this._onionDirty) {
+        this._onionDirty = false;
+        const o = this._onion, c = this._onionCanvas;
+        c.width = o.w; c.height = o.h;
+        c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(o.data.buffer.slice(0)), o.w, o.h), 0, 0);
+      }
+      g.globalAlpha = this.onionAlpha;
+      g.drawImage(this._onionCanvas, panX, panY, dw, dh);
+      g.globalAlpha = 1;
     }
 
     // document pixels
