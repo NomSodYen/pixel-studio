@@ -1,24 +1,30 @@
 import { createDoc } from './core/doc.js';
 import { History } from './core/history.js';
 import { loadGamePalette, hexToColor } from './core/palette.js';
-import { TOOLS, selectionApi } from './core/tools.js';
+import { TOOLS, selectionApi, installSelectionGuard } from './core/tools.js';
+import { openStore } from './core/storage.js';
 import { CanvasView } from './ui/canvas-view.js';
 import { attachInput, commitPending } from './ui/input.js';
 import { TH } from './ui/strings-th.js';
-import { toast } from './ui/feedback.js';
+import { toast, showBanner, hideBanner, pixelDissolve, installPressFeedback } from './ui/feedback.js';
 import { mountToolbar } from './ui/toolbar.js';
 import { mountPalette } from './ui/palette-panel.js';
 import { mountLayers } from './ui/layers-panel.js';
 import { mountTopbar } from './ui/topbar.js';
 import { mountMenu, loadSettings } from './ui/menu.js';
+import { mountHome } from './ui/home.js';
+import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
+import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
+import { createSound } from './ui/sound.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
 const settings = loadSettings();
 
-const doc = createDoc({ w: 32, h: 32, name: TH.newDocName });
-const history = new History();
+// The open project. doc/history are replaced on every open (a fresh History per project, with the
+// selection guard re-installed); everything else reads them through `session` / `chrome` getters.
+const session = { doc: createDoc({ w: 32, h: 32, name: TH.newDocName }), history: null, active: false };
 const view = new CanvasView(document.getElementById('canvas'), document.getElementById('workspace'));
-view.setDoc(doc);
+view.setDoc(session.doc);
 
 const emit = (name) => document.dispatchEvent(new CustomEvent('ps-action', { detail: name }));
 
@@ -29,16 +35,10 @@ function applySettings() {
 }
 applySettings();
 
-// Any history change (stroke, undo, layer op) repaints the canvas and refreshes the chrome.
-history.onChange = () => {
-  view.markDirty();
-  emit('history');
-};
-
 // Tools get a fresh context each call so they always see the current color/mirror/doc.
 const getCtx = () => ({
-  doc,
-  history,
+  doc: session.doc,
+  history: session.history,
   color: state.color,
   mirror: state.mirror,
   filled: state.filled,
@@ -71,12 +71,26 @@ function setMirror(on) {
   emit('mirror');
 }
 
+// Any history change (stroke, undo, layer op) repaints the canvas and refreshes the chrome.
+function makeHistory() {
+  const h = new History();
+  h.onChange = () => {
+    if (h !== session.history) return; // a replaced history never talks to the UI again
+    view.markDirty();
+    emit('history');
+  };
+  installSelectionGuard(h, getCtx);
+  return h;
+}
+session.history = makeHistory();
+
 const input = attachInput({
   workspaceEl: document.getElementById('workspace'),
   view,
   getCtx,
   getTool: () => TOOLS[state.toolId],
-  history,
+  getHistory: () => session.history,
+  isActive: () => session.active,
   settings,
   onAction(name) {
     if (name.startsWith('tool:')) setTool(name.slice(5));
@@ -102,15 +116,18 @@ function relayout() {
   view.setInset(right, bottom);
 }
 window.addEventListener('resize', relayout);
-const menu = mountMenu({ settings, applySettings, help: () => { toast(TH.menu.helpSoon); emit('help'); } });
+const onboarding = createOnboarding();
+const menu = mountMenu({ settings, applySettings, help: () => { onboarding.show(); emit('help'); } });
 const chrome = {
-  doc, history, view, state, settings,
+  get doc() { return session.doc; },
+  get history() { return session.history; },
+  view, state, settings,
   setTool, setColor, setMirror,
   commitPending: () => commitPending(getCtx),
   emitAction: emit,
   undo: () => input.undoRedo('undo'),
   redo: () => input.undoRedo('redo'),
-  goHome: () => toast(TH.top.homeSoon),
+  goHome: () => goHome(),
   toggleLayers() {
     drawerEl.classList.toggle('open');
     emit('layers-toggle');
@@ -135,12 +152,119 @@ try {
 }
 mountPalette(document.getElementById('bottombar'), chrome, pal);
 
+// ---------- sounds, press feedback ----------
+const sound = createSound(settings);
+sound.attach();
+installPressFeedback();
+
+// ---------- storage, autosave ----------
+let store = null; // null = in-memory mode (storage unavailable): the banner explains, the app keeps working
+let saveBannerShown = false;
+const autosave = createAutosave({
+  store: {
+    saveProject: (d, t) => store.saveProject(d, t),
+    requestPersist: () => store.requestPersist(),
+  },
+  getDoc: () => (store && session.active ? session.doc : null),
+  makeThumb: makeThumbDataUrl,
+  beforeFlush: () => { if (session.active) commitPending(getCtx); },
+  onError: () => { saveBannerShown = true; showBanner(TH.banner.noStorage); },
+  onSaved: () => { if (saveBannerShown) { saveBannerShown = false; hideBanner(); } },
+});
+attachAutosaveEvents(autosave, { isActive: () => !!store && session.active });
+
+const homeEl = document.getElementById('home');
+function setScreen(name) {
+  document.body.dataset.screen = name;
+  homeEl.hidden = name !== 'home';
+}
+
+const home = mountHome(homeEl, {
+  getStore: () => store,
+  onOpen: (id) => openProject(id),
+  onCreate: (opts) => newProject(opts),
+});
+
+// Fold a floating selection in, drop the selection, save everything. Safe to call when already home.
+async function leaveEditor() {
+  if (!session.active) return;
+  commitPending(getCtx);
+  selectionApi.clearSelection(getCtx());
+  await autosave.flush();
+  session.active = false;
+  autosave.reset();
+}
+
+let busy = false;
+async function openDoc(doc, { fresh = false } = {}) {
+  await leaveEditor();
+  session.history = makeHistory(); // fresh History per project, guard installed in makeHistory
+  session.doc = doc;
+  session.active = true;
+  state.mirror = false;
+  view.mirror = false;
+  setScreen('editor');
+  view.refreshSize(); // the workspace was display:none until now
+  view.setDoc(doc);
+  relayout();
+  emit('project-open');
+  emit('mirror');
+  if (fresh) autosave.schedule(); // a brand-new project gets a card straight away
+  pixelDissolve(view.workspace);
+  if (!onboardingSeen()) onboarding.show();
+  requestAnimationFrame(relayout);
+}
+
+async function openProject(id) {
+  if (busy) return;
+  busy = true;
+  try {
+    let doc;
+    try { doc = await store.loadProject(id); } catch { toast(TH.home.openFail, 'warn'); return; }
+    await openDoc(doc);
+  } finally { busy = false; }
+}
+
+async function newProject({ w, h, name }) {
+  if (busy) return;
+  busy = true;
+  try { await openDoc(createDoc({ w, h, name }), { fresh: true }); } finally { busy = false; }
+}
+
+async function goHome() {
+  if (busy) return;
+  if (!store) { toast(TH.top.homeNoStore, 'warn'); return; }
+  busy = true;
+  try {
+    menu.close();
+    await leaveEditor();
+    await home.refresh(); // list is current before Home appears (no stale flash)
+    setScreen('home');
+  } finally { busy = false; }
+}
+
+try {
+  store = await openStore();
+} catch (err) {
+  console.error('storage unavailable', err);
+  store = null;
+}
+if (store) {
+  setScreen('home');
+  await home.refresh();
+} else {
+  showBanner(TH.banner.noStorage);
+  await openDoc(createDoc({ w: 32, h: 32, name: TH.newDocName }));
+}
+
 if (new URLSearchParams(location.search).get('test') === '1') {
   window.__actions = [];
   document.addEventListener('ps-action', (e) => window.__actions.push(e.detail));
   window.__ps = {
-    doc, history, view, settings, state,
+    get doc() { return session.doc; },
+    get history() { return session.history; },
+    view, settings, state, sound, store, autosave, onboarding, home,
     get tool() { return state.toolId; },
-    setTool, setColor,
+    setTool, setColor, openProject, goHome, newProject,
   };
 }

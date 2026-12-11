@@ -1,7 +1,7 @@
 // Input wiring: PointerEvents / wheel / keyboard -> GestureMachine -> tools and view.
 import { GestureMachine } from '../core/gestures.js';
 import { Stabilizer } from '../core/stabilizer.js';
-import { selectionApi, installSelectionGuard } from '../core/tools.js';
+import { selectionApi } from '../core/tools.js';
 
 const TOOL_KEYS = { b: 'pen', e: 'eraser', g: 'fill', i: 'picker', l: 'line', r: 'rect', o: 'ellipse', m: 'select' };
 const FREEHAND = new Set(['pen', 'eraser']); // only these get the stabilizer (shapes need exact corners)
@@ -17,11 +17,12 @@ export const zoomIn = (z) => clampZoom(Math.max(z + 1, Math.round(z * 1.25)));
 export const zoomOut = (z) => clampZoom(Math.min(z - 1, Math.round(z / 1.25)));
 const WHEEL_STEP = 80; // normalized wheel units per zoom step
 
-export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAction, settings }) {
+// getHistory(): the CURRENT project's history (a new one is made per opened project; the caller
+// installs the selection guard on it). isActive(): false while the home screen is showing.
+export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, onAction, settings, isActive = () => true }) {
   const gm = new GestureMachine({ fingerDraw: !!settings.fingerDraw });
   const stab = new Stabilizer(settings.stabilizer ?? 2);
   const notify = (name) => { if (onAction) onAction(name); };
-  installSelectionGuard(history, getCtx);
 
   let stroke = null; // { tool, last: [px,py] | null, freehand }
   let pinchStartZoom = 1;
@@ -43,8 +44,9 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
   };
 
   function undoRedo(kind) {
-    if (stroke) return; // never rewrite history under an active stroke
+    if (stroke || !isActive()) return; // never rewrite history under an active stroke
     const doc = getCtx().doc;
+    const history = getHistory();
     if (kind === 'undo') history.undo(doc); else history.redo(doc);
     syncView();
     notify(kind);
@@ -173,7 +175,7 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
   const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable;
 
   window.addEventListener('keydown', (e) => {
-    if (typing(e)) return;
+    if (typing(e) || !isActive()) return;
     const key = e.key;
     const mod = e.ctrlKey || e.metaKey;
     if (key === ' ') {

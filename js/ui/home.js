@@ -1,0 +1,224 @@
+// Home: project cards, the new-canvas sheet, rename / duplicate / delete.
+import { el, dismissOnOutside } from './dom.js';
+import { icon } from './icons.js';
+import { TH } from './strings-th.js';
+import { openModal, toast } from './feedback.js';
+
+// ---------- Thai dates ----------
+const MIN = 60000, HOUR = 3600000;
+
+export function thaiDate(ts) {
+  const d = new Date(ts);
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear() + 543}`;
+}
+
+const dayStart = (ts) => { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+
+export function relativeThai(ts, now = Date.now()) {
+  const H = TH.home;
+  const ms = now - ts;
+  if (ms < MIN) return H.justNow;
+  if (ms < HOUR) return H.minutesAgo(Math.floor(ms / MIN));
+  const days = Math.round((dayStart(now) - dayStart(ts)) / 86400000);
+  if (days <= 0) return H.hoursAgo(Math.floor(ms / HOUR));
+  if (days === 1) return H.yesterday;
+  if (days < 7) return H.daysAgo(days);
+  return thaiDate(ts);
+}
+
+const PRESETS = [16, 32, 64, 128];
+const SIZE_OK = (s) => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 256;
+
+export function mountHome(root, api) {
+  const H = TH.home;
+  const N = TH.newSheet;
+  let projects = [];
+  let pop = null;
+  let undismiss = null;
+
+  const newBtn = el('button', { class: 'cta', id: 'btn-new', type: 'button', text: H.newProject });
+  const head = el('header', { class: 'home-head' }, el('h1', { class: 'home-title', text: H.title }), el('span', { class: 'spacer' }), newBtn);
+  const list = el('ul', { class: 'cards' });
+  const empty = el('p', { class: 'home-empty', text: H.empty });
+  root.replaceChildren(head, el('div', { class: 'home-body' }, list, empty));
+
+  const closePop = () => {
+    if (pop) { pop.remove(); pop = null; }
+    if (undismiss) { undismiss(); undismiss = null; }
+  };
+
+  function render() {
+    closePop();
+    list.replaceChildren();
+    empty.hidden = projects.length > 0;
+    const now = Date.now();
+    for (const p of projects) {
+      const thumb = p.thumb
+        ? el('img', { class: 'card-thumb', src: p.thumb, alt: '' })
+        : el('span', { class: 'card-thumb none' });
+      const open = el('button', { class: 'card-open', type: 'button', 'data-id': p.id, 'aria-label': `${H.open} ${p.name}` },
+        el('span', { class: 'thumb-frame' }, thumb),
+        el('span', { class: 'card-name', text: p.name }),
+        el('span', { class: 'card-date', text: relativeThai(p.updatedAt, now) }));
+      open.addEventListener('click', () => api.onOpen(p.id));
+      const more = el('button', { class: 'card-more tbtn', type: 'button', 'aria-label': `${H.more}: ${p.name}`, 'aria-haspopup': 'menu' }, icon('menu'));
+      more.addEventListener('click', () => openMenu(p, more));
+      list.append(el('li', { class: 'card', 'data-id': p.id }, open, more));
+    }
+  }
+
+  async function refresh() {
+    try {
+      projects = await api.getStore().listProjects();
+    } catch {
+      toast(H.listFail, 'warn');
+      projects = [];
+    }
+    render();
+  }
+
+  function openMenu(p, anchor) {
+    if (pop) { closePop(); return; }
+    const r = anchor.getBoundingClientRect();
+    const item = (cls, label, fn) => {
+      const b = el('button', { class: `pop-item ${cls}`, type: 'button', role: 'menuitem', text: label });
+      b.addEventListener('click', () => { closePop(); fn(); });
+      return b;
+    };
+    pop = el('div', { class: 'popover card-pop', role: 'menu', style: `top:${r.bottom + 4}px;right:${Math.max(8, window.innerWidth - r.right)}px` },
+      item('rename', H.rename, () => renameDialog(p)),
+      item('dup', H.duplicate, () => duplicate(p)),
+      item('del', H.remove, () => deleteDialog(p)));
+    document.body.appendChild(pop);
+    undismiss = dismissOnOutside(pop, closePop, [anchor]);
+    pop.querySelector('button').focus();
+  }
+
+  function renameDialog(p) {
+    const input = el('input', { class: 'field', type: 'text', maxlength: '32', value: p.name, 'aria-label': H.nameLabel });
+    const save = async () => {
+      const v = input.value.trim();
+      if (!v || v === p.name) return;
+      try {
+        await api.getStore().renameProject(p.id, v);
+        await refresh();
+      } catch { toast(H.saveFail, 'warn'); }
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { save(); modal.close(); }
+    });
+    const modal = openModal({
+      title: H.renameTitle,
+      body: input,
+      focus: 'input',
+      actions: [
+        { label: TH.modal.cancel, kind: 'plain' },
+        { label: H.rename, kind: 'primary', onClick: () => { save(); } },
+      ],
+    });
+    input.select();
+  }
+
+  function deleteDialog(p) {
+    openModal({
+      title: H.deleteTitle(p.name),
+      body: H.deleteBody,
+      actions: [
+        { label: H.remove, kind: 'danger', onClick: async () => {
+          try {
+            await api.getStore().deleteProject(p.id);
+            await refresh();
+          } catch { toast(H.saveFail, 'warn'); }
+        } },
+        { label: H.keep, kind: 'plain' },
+      ],
+    });
+  }
+
+  async function duplicate(p) {
+    try {
+      const store = api.getStore();
+      const doc = await store.loadProject(p.id);
+      doc.id = crypto.randomUUID();
+      doc.name = `${p.name}${H.copySuffix}`.slice(0, 40);
+      await store.saveProject(doc, p.thumb);
+      await refresh();
+      toast(H.copied);
+    } catch { toast(H.saveFail, 'warn'); }
+  }
+
+  function newSheet() {
+    let size = { w: 32, h: 32 };
+    const used = new Set(projects.map((p) => p.name));
+    let n = projects.length + 1;
+    while (used.has(N.defaultName(n))) n++;
+
+    const presetBtns = PRESETS.map((s) => {
+      const side = 14 + Math.round(Math.log2(s / 16) * 10); // tile glyph grows with the size
+      const b = el('button', { class: 'preset', type: 'button', 'data-size': s },
+        el('span', { class: 'preset-box', style: `width:${side}px;height:${side}px` }),
+        el('span', { class: 'preset-lbl', text: `${s}×${s}` }));
+      b.addEventListener('click', () => {
+        wIn.value = String(s); hIn.value = String(s);
+        update();
+      });
+      return b;
+    });
+    const numField = (label, v) => {
+      const input = el('input', { class: 'field num-field', type: 'number', inputmode: 'numeric', min: '1', max: '256', step: '1', value: String(v), 'aria-label': label });
+      input.addEventListener('input', update);
+      input.addEventListener('keydown', (e) => e.stopPropagation());
+      return input;
+    };
+    const wIn = numField(N.width, size.w);
+    const hIn = numField(N.height, size.h);
+    const err = el('p', { class: 'field-error', role: 'alert', hidden: true, text: N.invalid });
+    const nameIn = el('input', { class: 'field', type: 'text', maxlength: '32', value: N.defaultName(n), 'aria-label': N.name });
+    nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+
+    const body = el('div', { class: 'new-sheet' },
+      el('div', { class: 'preset-row', role: 'group', 'aria-label': N.size }, presetBtns),
+      el('div', { class: 'size-row' },
+        el('label', { class: 'size-cell' }, el('span', { text: N.width }), wIn),
+        el('span', { class: 'times', 'aria-hidden': 'true', text: '×' }),
+        el('label', { class: 'size-cell' }, el('span', { text: N.height }), hIn)),
+      err,
+      el('label', { class: 'name-row' }, el('span', { text: N.name }), nameIn));
+
+    function valid() { return SIZE_OK(wIn.value) && SIZE_OK(hIn.value); }
+    function update() {
+      const ok = valid();
+      err.hidden = ok;
+      wIn.setAttribute('aria-invalid', String(!SIZE_OK(wIn.value)));
+      hIn.setAttribute('aria-invalid', String(!SIZE_OK(hIn.value)));
+      createBtn.disabled = !ok;
+      for (const b of presetBtns) {
+        const s = b.dataset.size;
+        b.setAttribute('aria-pressed', String(ok && wIn.value === s && hIn.value === s));
+      }
+    }
+    let createBtn;
+    function go() {
+      if (!valid()) return;
+      const w = Number(wIn.value), h = Number(hIn.value);
+      const name = nameIn.value.trim() || N.defaultName(n);
+      modal.close();
+      api.onCreate({ w, h, name });
+    }
+    const modal = openModal({
+      title: N.title,
+      body,
+      focus: '.preset[aria-pressed="true"]',
+      actions: [
+        { label: TH.modal.cancel, kind: 'plain' },
+        { label: N.create, kind: 'primary', onClick: () => { go(); return false; } },
+      ],
+    });
+    createBtn = modal.box.querySelector('.mbtn.primary');
+    update();
+  }
+
+  newBtn.addEventListener('click', newSheet);
+  return { refresh, closePop, newSheet };
+}

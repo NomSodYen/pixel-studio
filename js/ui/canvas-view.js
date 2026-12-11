@@ -99,6 +99,9 @@ export class CanvasView {
     return screenToPixel(this.view, clientX - r.left, clientY - r.top);
   }
 
+  // Re-measure now (the workspace was hidden and has just been shown again).
+  refreshSize() { this._resize(); }
+
   _resize() {
     const w = this.workspace.clientWidth;
     const h = this.workspace.clientHeight;

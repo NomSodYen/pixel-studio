@@ -77,6 +77,7 @@ async function run(name, launcher, contextOpts, file, tag) {
   console.log(`== ${name}`);
   const browser = await launcher.launch({ headless: true });
   const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
@@ -88,6 +89,7 @@ async function run(name, launcher, contextOpts, file, tag) {
   const ready = await page.evaluate(() => !!window.__ps);
   check('__ps exposed with ?test=1', ready);
   if (!ready) { console.log(errors.join('\n')); failures++; await browser.close(); return; }
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'test' }));
 
   const info = await page.evaluate(() => {
     const v = window.__ps.view.view, ws = document.getElementById('workspace').getBoundingClientRect();
@@ -447,12 +449,14 @@ async function portrait() {
   console.log('== webkit iPad Pro 11 portrait');
   const browser = await webkit.launch({ headless: true });
   const ctx = await browser.newContext({ ...devices['iPad Pro 11'] });
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.goto(`${base}/?test=1`);
   await page.waitForFunction(() => window.__ps, null, { timeout: 5000 });
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'test' }));
   await swatch(page, 14);
   await penStroke(page, [[5, 20], [9, 14], [13, 20], [17, 14], [21, 20]]);
   await swatch(page, 23);
@@ -470,10 +474,290 @@ async function portrait() {
   await browser.close();
 }
 
+
+// ---------- Task 7c: home, new canvas, onboarding, sounds, autosave, storage failure ----------
+const BANNER = 'บันทึกในเครื่องไม่ได้ (โหมดส่วนตัวหรือพื้นที่เต็ม) — งานจะหายเมื่อปิดแอป กด "สำรองงาน" เพื่อเก็บเป็นไฟล์';
+const layerPixels = (page) => page.evaluate(() => {
+  const d = window.__ps.doc;
+  return { w: d.w, h: d.h, n: d.layers[0].img.data.reduce((n, c) => n + ((c >>> 24) !== 0 ? 1 : 0), 0), sum: d.layers[0].img.data.reduce((a, c) => (a + c) >>> 0, 0) };
+});
+const savedPixels = (page, name) => page.evaluate(async (name) => {
+  const list = await window.__ps.store.listProjects();
+  const p = list.find((x) => x.name === name);
+  if (!p) return null;
+  const d = await window.__ps.store.loadProject(p.id);
+  return { w: d.w, h: d.h, n: d.layers[0].img.data.reduce((n, c) => n + ((c >>> 24) !== 0 ? 1 : 0), 0), sum: d.layers[0].img.data.reduce((a, c) => (a + c) >>> 0, 0), thumb: !!p.thumb };
+}, name);
+const cardNames = (page) => page.locator('.card .card-name').allTextContents();
+async function newViaSheet(page, { preset, name } = {}) {
+  await page.locator('#btn-new').click();
+  if (preset) await page.locator(`.preset[data-size="${preset}"]`).click();
+  if (name) await page.locator('.modal .name-row .field').fill(name);
+  await page.locator('.mbtn.primary').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+}
+
+async function sevenC(label, launcher, contextOpts, tag) {
+  console.log(`== 7c ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('dialog', (d) => { errors.push('native dialog: ' + d.message()); d.dismiss(); });
+
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  check('startup shows Home', (await page.evaluate(() => document.body.dataset.screen)) === 'home' && await page.locator('#home').isVisible());
+  check('editor chrome hidden on Home', !(await page.locator('#toolbar').isVisible()) && !(await page.locator('#workspace').isVisible()));
+  check('Home header is "Pixel Studio"', (await page.locator('.home-title').textContent()) === 'Pixel Studio');
+  check('empty state copy', (await page.locator('.home-empty').textContent()) === 'ยังไม่มีงาน แตะ งานใหม่ เพื่อเริ่มวาดชิ้นแรก' && await page.locator('.home-empty').isVisible());
+  check('no storage banner when storage works', (await page.locator('#banner:not([hidden])').count()) === 0);
+  if (tag === 'webkit') await shot(page, '7c-home-empty-webkit.png');
+
+  // new canvas sheet
+  await page.locator('#btn-new').click();
+  check('new sheet opens as in-app modal', (await page.locator('#overlay .modal').count()) === 1 && await page.locator('#overlay').isVisible());
+  check('presets 16/32/64/128, 32 selected by default',
+    (await page.locator('.preset').count()) === 4 && (await page.locator('.preset[aria-pressed="true"]').getAttribute('data-size')) === '32');
+  check('default name is "งานใหม่ 1"', (await page.locator('.modal .name-row .field').inputValue()) === 'งานใหม่ 1');
+  check('size inputs hold 32 x 32', (await page.locator('.num-field').nth(0).inputValue()) === '32' && (await page.locator('.num-field').nth(1).inputValue()) === '32');
+  await page.locator('.num-field').nth(0).fill('300');
+  check('300 is rejected with the Thai message and สร้าง disabled',
+    (await page.locator('.field-error').isVisible()) && (await page.locator('.field-error').textContent()) === 'ขนาดต้องอยู่ระหว่าง 1 ถึง 256' && (await page.locator('.mbtn.primary').isDisabled()));
+  await page.locator('.num-field').nth(0).fill('0');
+  check('0 is rejected', await page.locator('.field-error').isVisible());
+  await page.locator('.num-field').nth(0).fill('');
+  check('empty is rejected', await page.locator('.field-error').isVisible());
+  await page.locator('.num-field').nth(0).fill('48');
+  await page.locator('.num-field').nth(1).fill('24');
+  check('custom 48x24 is accepted, no preset marked', !(await page.locator('.field-error').isVisible()) && (await page.locator('.preset[aria-pressed="true"]').count()) === 0 && !(await page.locator('.mbtn.primary').isDisabled()));
+  await page.locator('.preset[data-size="32"]').click();
+  check('tapping a preset fills both inputs', (await page.locator('.num-field').nth(0).inputValue()) === '32' && (await page.locator('.num-field').nth(1).inputValue()) === '32');
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  if (tag === 'webkit') await shot(page, '7c-new-sheet-webkit.png');
+  await page.keyboard.press('Escape');
+  check('Escape closes the sheet', (await page.locator('#overlay .modal').count()) === 0);
+
+  // create -> editor, onboarding on first run
+  await newViaSheet(page);
+  check('สร้าง opens the editor at 32x32 named "งานใหม่ 1"',
+    (await page.evaluate(() => `${window.__ps.doc.w}x${window.__ps.doc.h}:${window.__ps.doc.name}`)) === '32x32:งานใหม่ 1' && await page.locator('#toolbar').isVisible() && (await page.locator('.proj-name').textContent()) === 'งานใหม่ 1');
+  check('first run: onboarding shown over the editor', await page.locator('#onboard .ob-card').isVisible());
+  await page.waitForTimeout(500);
+  check('onboarding card 1 copy', (await page.locator('.ob-text').textContent()) === 'ใช้ปากกาวาด — แตะหรือลากบนผ้าใบ');
+  if (tag === 'webkit') await shot(page, '7c-onboarding-webkit.png');
+  await page.locator('.obtn.go').click();
+  check('card 2 copy', (await page.locator('.ob-text').textContent()) === 'นิ้วเดียวเลื่อน สองนิ้วซูม');
+  await page.locator('.obtn.go').click();
+  check('card 3 copy + button เริ่มวาด', (await page.locator('.ob-text').textContent()) === 'แตะสองนิ้ว = ย้อนกลับ · แตะสามนิ้ว = ทำซ้ำ' && (await page.locator('.obtn.go').textContent()) === 'เริ่มวาด');
+  await page.locator('.obtn.go').click();
+  check('เริ่มวาด closes it and remembers', (await page.locator('#onboard').count()) === 0 && (await page.evaluate(() => localStorage.getItem('ps.onboarded'))) === '1');
+  await page.locator('#btn-menu').click();
+  await page.locator('.menu-pop .row-btn:not(:disabled)').click();
+  check('menu ดูวิธีใช้อีกครั้ง reopens the guide', await page.locator('#onboard .ob-card').isVisible());
+  await page.locator('.obtn.plain').click();
+  check('ข้าม skips it', (await page.locator('#onboard').count()) === 0);
+
+  // sounds
+  await page.evaluate(() => { window.__ps.sound.played.length = 0; });
+  await page.locator('[data-tool="eraser"]').click();
+  await page.keyboard.press('Control+z');
+  await swatch(page, 3);
+  check('sounds fire: tick (tool), click (colour)', await page.evaluate(() => window.__ps.sound.played.includes('tick') && window.__ps.sound.played.includes('click')), await page.evaluate(() => window.__ps.sound.played.join(',')));
+  await page.locator('[data-tool="pen"]').click();
+  await penStroke(page, [[4, 4], [12, 8]]);
+  await page.locator('#btn-undo').click();
+  await page.locator('#btn-redo').click();
+  check('sound pop on undo/redo', await page.evaluate(() => window.__ps.sound.played.filter((n) => n === 'pop').length >= 2));
+  await page.evaluate(() => { window.__ps.settings.sound = false; window.__ps.sound.played.length = 0; });
+  await page.locator('[data-tool="eraser"]').click();
+  check('menu เสียง off mutes them', (await page.evaluate(() => window.__ps.sound.played.length)) === 0);
+  await page.evaluate(() => { window.__ps.settings.sound = true; });
+  await page.locator('[data-tool="pen"]').click();
+
+  // press feedback
+  const pressed = await page.evaluate(async () => {
+    const b = document.getElementById('btn-layers');
+    b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 3, pointerType: 'pen' }));
+    const during = b.classList.contains('pressed');
+    b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3, pointerType: 'pen' }));
+    const right = b.classList.contains('pressed');
+    await new Promise((r) => setTimeout(r, 200));
+    return { during, right, after: b.classList.contains('pressed') };
+  });
+  check('press feedback: .pressed on pointerdown, held >= 90 ms, then released', pressed.during && pressed.right && !pressed.after, JSON.stringify(pressed));
+
+  // autosave -> reload -> same pixels (Review Focus 2)
+  await reset(page);
+  await swatch(page, 14);
+  await penStroke(page, [[4, 4], [10, 9], [16, 6], [24, 12]]);
+  const before = await layerPixels(page);
+  await page.waitForTimeout(800);
+  const saved = await savedPixels(page, 'งานใหม่ 1');
+  check('autosave stored the drawing within 800 ms (+thumbnail)', !!saved && saved.n === before.n && saved.sum === before.sum && saved.thumb, JSON.stringify({ saved, before }));
+  await page.reload();
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  check('after reload the project card exists', (await cardNames(page)).includes('งานใหม่ 1'));
+  const meta = await page.locator('.card .card-date').first().textContent();
+  check('card shows Thai relative date', meta === 'เมื่อสักครู่', meta);
+  check('card thumbnail is an image data URL', (await page.locator('.card .card-thumb').first().getAttribute('src')).startsWith('data:image/png'));
+  await page.locator('.card-open').first().click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const after = await layerPixels(page);
+  check('reopening shows the same pixels', after.n === before.n && after.sum === before.sum && after.n > 5, JSON.stringify({ before, after }));
+  check('opened project starts with a fresh history (no undo)', !(await page.evaluate(() => window.__ps.history.canUndo)));
+  // undo after reopen works on the new history, selection guard installed
+  await penStroke(page, [[2, 28], [20, 28]]);
+  await page.locator('#btn-undo').click();
+  check('undo works on the reopened project', (await layerPixels(page)).sum === before.sum);
+  check('undo guard installed on the new history', await page.evaluate(() => typeof window.__ps.history.beforeUndoRedo === 'function'));
+  await page.locator('#btn-redo').click();
+  await page.waitForTimeout(700);
+  await page.locator('#btn-undo').click();
+  await page.waitForTimeout(700);
+  const afterUndo = await savedPixels(page, 'งานใหม่ 1');
+  check('undo is autosaved too', afterUndo.sum === before.sum, JSON.stringify(afterUndo));
+  // rename autosaves
+  await page.locator('.proj-name').click();
+  await page.locator('.proj-edit').fill('ลังไม้');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(700);
+  check('rename (not undoable) is autosaved', (await savedPixels(page, 'ลังไม้')) !== null);
+
+  // more projects: 16 and 64, drawn, leave without waiting (goHome must flush)
+  await page.locator('#btn-home').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await newViaSheet(page, { preset: 16, name: 'ดาบ' });
+  await swatch(page, 20);
+  await penStroke(page, [[2, 2], [12, 12], [3, 12]]);
+  const p16 = await layerPixels(page);
+  await page.locator('#btn-home').click(); // immediately: no 400 ms wait
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  const s16 = await savedPixels(page, 'ดาบ');
+  check('going home flushes the autosave immediately', !!s16 && s16.n === p16.n && s16.w === 16, JSON.stringify({ s16, p16 }));
+  await newViaSheet(page, { preset: 64, name: 'ต้นไม้' });
+  await swatch(page, 30);
+  await penStroke(page, [[6, 50], [20, 20], [32, 8], [44, 20], [58, 50]]);
+  await swatch(page, 8);
+  await penStroke(page, [[10, 56], [54, 56]]);
+  // the page loses focus (iPad app switch): flush without waiting for the debounce
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForTimeout(100);
+  const s64 = await savedPixels(page, 'ต้นไม้');
+  check('visibilitychange hidden flushes the autosave', !!s64 && s64.w === 64 && s64.n > 20, JSON.stringify(s64));
+  await page.evaluate(() => { delete document.visibilityState; });
+  await page.locator('#btn-home').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  const names = await cardNames(page);
+  check('three cards, newest first', names.length === 3 && names[0] === 'ต้นไม้' && names[2] === 'ลังไม้', names.join(','));
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await page.waitForTimeout(150);
+  if (tag === 'webkit') await shot(page, '7c-home-cards-webkit.png');
+
+  // card menu: rename, duplicate, delete
+  const card = (n) => page.locator('.card', { has: page.locator('.card-name', { hasText: n }) });
+  await card('ดาบ').locator('.card-more').click();
+  check('card menu offers เปลี่ยนชื่อ, ทำสำเนา, ลบ', (await page.locator('.card-pop .pop-item').allTextContents()).join('|') === 'เปลี่ยนชื่อ|ทำสำเนา|ลบ');
+  await page.locator('.card-pop .pop-item.rename').click();
+  await page.locator('.modal .field').fill('ดาบเหล็ก');
+  await page.locator('.mbtn.primary').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.card-name')].some((n) => n.textContent === 'ดาบเหล็ก'));
+  check('rename from Home works and persists', (await savedPixels(page, 'ดาบเหล็ก')) !== null);
+  await card('ดาบเหล็ก').locator('.card-more').click();
+  await page.locator('.card-pop .pop-item.dup').click();
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 4);
+  const dupNames = await cardNames(page);
+  check('duplicate adds "<ชื่อ> (สำเนา)"', dupNames.includes('ดาบเหล็ก (สำเนา)'), dupNames.join(','));
+  const orig = await savedPixels(page, 'ดาบเหล็ก'), dup = await savedPixels(page, 'ดาบเหล็ก (สำเนา)');
+  check('duplicate has its own id and the same pixels', !!dup && dup.sum === orig.sum && (await page.evaluate(async () => { const l = await window.__ps.store.listProjects(); return new Set(l.map((p) => p.id)).size === l.length; })));
+  await card('ดาบเหล็ก (สำเนา)').locator('.card-more').click();
+  await page.locator('.card-pop .pop-item.del').click();
+  check('delete modal title uses the project name', (await page.locator('.modal-title').textContent()) === 'ลบ “ดาบเหล็ก (สำเนา)” ไหม');
+  check('delete modal body copy', (await page.locator('.modal-body').textContent()) === 'ลบแล้วกู้คืนไม่ได้ ถ้ายังไม่ได้สำรองงาน กด สำรองงาน ก่อน');
+  check('delete modal buttons ลบ / ไม่ลบ, safe one focused', (await page.locator('.modal-actions .mbtn').allTextContents()).join('|') === 'ลบ|ไม่ลบ' && (await page.evaluate(() => document.activeElement.textContent)) === 'ไม่ลบ');
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  if (tag === 'webkit') await shot(page, '7c-delete-modal-webkit.png');
+  await page.locator('.mbtn.plain').click();
+  check('ไม่ลบ keeps the project', (await page.locator('.card').count()) === 4);
+  await card('ดาบเหล็ก (สำเนา)').locator('.card-more').click();
+  await page.locator('.card-pop .pop-item.del').click();
+  await page.locator('.mbtn.danger').click();
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+  check('ลบ removes it from the list and the store', (await savedPixels(page, 'ดาบเหล็ก (สำเนา)')) === null);
+
+  // layer ops are saved too (drawer, active layer in doc) and the drawer still fits after switching projects
+  await card('ต้นไม้').locator('.card-open').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  await page.locator('#btn-layers').click();
+  await page.locator('.lbtn.add').click();
+  await page.waitForTimeout(700);
+  const lc = await page.evaluate(async () => { const l = await window.__ps.store.listProjects(); const d = await window.__ps.store.loadProject(l.find((p) => p.name === 'ต้นไม้').id); return d.layers.length; });
+  check('layer add is autosaved', lc === 2);
+  await page.waitForTimeout(250);
+  await expectInside(page, 'drawer open after switching project: canvas inside visible area');
+  await page.locator('#btn-layers').click();
+  check('home button label is accessible', (await page.locator('#btn-home').getAttribute('aria-label')) === 'หน้าแรก');
+
+  check('7c: no console errors, no native dialogs', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+// storage failure: indexedDB.open throws -> banner + the editor works in memory (Review Focus 5)
+async function noStorage(label, launcher, contextOpts, tag) {
+  console.log(`== 7c no-storage ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => {
+    try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ }
+    IDBFactory.prototype.open = function () { throw new DOMException('blocked', 'SecurityError'); };
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error' && !/storage unavailable/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  check('storage failure: editor opens directly', (await page.evaluate(() => document.body.dataset.screen)) === 'editor' && await page.locator('#toolbar').isVisible());
+  check('storage failure: banner text is exact and visible', (await page.locator('#banner').textContent()) === BANNER && await page.locator('#banner').isVisible());
+  check('storage failure: new 32x32 doc in memory', (await page.evaluate(() => `${window.__ps.doc.w}x${window.__ps.doc.h}`)) === '32x32' && (await page.evaluate(() => window.__ps.store)) === null);
+  await penStroke(page, [[4, 4], [20, 10]]);
+  check('storage failure: drawing still works', (await layerPixels(page)).n > 5);
+  await page.waitForTimeout(600);
+  check('storage failure: banner stays', await page.locator('#banner').isVisible());
+  await page.locator('#btn-home').click();
+  check('storage failure: home button warns instead of losing the work', (await page.locator('.toast').count()) === 1 && (await page.evaluate(() => document.body.dataset.screen)) === 'editor');
+  await page.evaluate(() => document.querySelector('.toast')?.remove());
+  if (tag === 'webkit') await shot(page, '7c-banner-webkit.png');
+  check('storage failure: no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+
+  // quota error on a later save shows the same banner
+  const b2 = await launcher.launch({ headless: true });
+  const c2 = await b2.newContext(contextOpts);
+  await c2.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const p2 = await c2.newPage();
+  await p2.goto(`${base}/?test=1`);
+  await p2.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  await p2.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'q' }));
+  await p2.waitForTimeout(500);
+  check('quota: no banner while saves work', (await p2.locator('#banner:not([hidden])').count()) === 0);
+  await p2.evaluate(() => { window.__ps.store.saveProject = async () => { const e = new Error('full'); e.kind = 'quota'; throw e; }; });
+  await penStroke(p2, [[3, 3], [9, 9]]);
+  await p2.waitForTimeout(700);
+  check('quota error on a later save shows the banner', (await p2.locator('#banner').isVisible()) && (await p2.locator('#banner').textContent()) === BANNER);
+  await b2.close();
+}
+
 try {
   await run('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, '7a-chromium.png', 'chromium');
   await run('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, '7a-webkit.png', 'webkit');
   await portrait();
+  await sevenC('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
+  await sevenC('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
+  await noStorage('chromium', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
+  await noStorage('webkit', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
 } catch (e) {
   console.error(e);
   failures++;
