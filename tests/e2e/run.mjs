@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../serve.mjs';
-import { parseBackup } from '../../js/core/pxs.js';
+import { parseBackup, serializeDoc } from '../../js/core/pxs.js';
+import { createDoc } from '../../js/core/doc.js';
 import { pen, touch, fire } from './pointer.mjs';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'out');
@@ -477,10 +478,150 @@ async function s13(b) {
   }
 }
 
+// ---------- release 2a: character storage ----------
+// Non-empty pixel indexes of one cel of one layer, read straight from the model.
+const celPixels = (page, key, layer = 0) => page.evaluate(([key, layer]) => {
+  const c = window.__ps.doc.layers[layer].cels.get(key);
+  const out = [];
+  if (c) for (let i = 0; i < c.data.length; i++) if (c.data[i] !== 0) out.push(i);
+  return out;
+}, [key, layer]);
+
+// A release-1 database (version 1, one 'projects' store, one pxs v1 record) written before the app loads.
+const SEED_DOC = (() => {
+  const d = createDoc({ w: 16, h: 16, name: 'เก่า r1' });
+  for (const [x, y] of [[1, 1], [2, 1], [3, 1], [3, 2], [3, 3], [8, 12]]) d.layers[0].img.set(x, y, 0xff0000ff);
+  return d;
+})();
+const SEED_PIXELS = ['1,1', '2,1', '3,1', '3,2', '3,3', '8,12'];
+const seedRecord = { id: SEED_DOC.id, name: SEED_DOC.name, updatedAt: 1000, thumb: undefined, pxs: serializeDoc(SEED_DOC) };
+const seedV1 = `(${(rec) => {
+  const r = indexedDB.open('pixel-studio', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('projects', { keyPath: 'id' }).put(rec); };
+  r.onsuccess = () => r.result.close();
+  r.onerror = (e) => e.preventDefault();
+}})(${JSON.stringify(seedRecord)})`;
+
+async function charStore(b) {
+  console.log(`-- charStore character storage: round trip, incremental save, v1 -> v2 upgrade (${b.tag})`);
+  {
+    const { browser, page, errors } = await open(b);
+    await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'hero' }));
+    await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+    check('character doc is 32x32 and body.dataset.kind is character', (await page.evaluate(() => `${window.__ps.doc.w}x${window.__ps.doc.h}/${document.body.dataset.kind}`)) === '32x32/character');
+    await pen(page, [[4, 6], [12, 6]]);
+    await page.evaluate(() => window.__ps.gotoFrame('walk/right/2'));
+    await pen(page, [[4, 10], [12, 10]]);
+    const a = await celPixels(page, 'idle/down/0');
+    const c = await celPixels(page, 'walk/right/2');
+    check('each frame holds its own stroke', a.length === 9 && c.length === 9 && !same(a, c));
+    await settle(page);
+    await page.reload();
+    await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+    await page.locator('.card-open').click();
+    await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+    check('reopened character: both frames have the same pixels', same(await celPixels(page, 'idle/down/0'), a) && same(await celPixels(page, 'walk/right/2'), c));
+    check('reopened character is on walk/right/2 and body kind is character', (await page.evaluate(() => `${window.__ps.doc.frame}/${document.body.dataset.kind}/${window.__ps.doc.kind}`)) === 'walk/right/2/character/character');
+    // (b) one more stroke writes one cel only
+    await pen(page, [[4, 14], [12, 14]]);
+    await settle(page);
+    const lw = await page.evaluate(() => window.__ps.store.lastWrite);
+    check('one stroke after reopening writes 1 cel, deletes 0', lw && lw.puts === 1 && lw.deletes === 0, JSON.stringify(lw));
+    // (c) 184 frames x 3 layers, then one stroke
+    await page.locator('#btn-layers').click();
+    await page.locator('.lbtn.add').click();
+    await page.locator('.lbtn.add').click();
+    check('three layers', (await page.evaluate(() => window.__ps.doc.layers.length)) === 3);
+    const filled = await page.evaluate(() => {
+      const { frameKeys, setCelData } = window.__ps.animLib;
+      const doc = window.__ps.doc;
+      const keys = frameKeys(doc.sheet.template);
+      let n = 0;
+      doc.layers.forEach((L, li) => {
+        keys.forEach((k, ki) => {
+          const d = new Uint32Array(1024).fill(0xff123456 + li);
+          d[ki % 1024] = 0xff000000;
+          setCelData(L, k, d);
+          n++;
+        });
+      });
+      window.__ps.autosave.schedule();
+      return n;
+    });
+    check('filled 184 frames x 3 layers', filled === 552, String(filled));
+    const t1 = await page.evaluate(async () => { const t = performance.now(); await window.__ps.autosave.flush(); return performance.now() - t; });
+    const lw1 = await page.evaluate(() => window.__ps.store.lastWrite);
+    check('full save wrote 552 cels', lw1.puts === 552, JSON.stringify(lw1));
+    check('the store holds 552 cel records', (await page.evaluate(() => window.__ps.store.countCels(window.__ps.doc.id))) === 552);
+    await pen(page, [[4, 20], [12, 20]]);
+    const t2 = await page.evaluate(async () => { const t = performance.now(); await window.__ps.autosave.flush({ commit: true }); return performance.now() - t; });
+    const lw2 = await page.evaluate(() => window.__ps.store.lastWrite);
+    console.log(`  ${b.tag}: full flush ${t1.toFixed(0)} ms, one-stroke flush ${t2.toFixed(0)} ms`);
+    check('one stroke after the big save writes 1 cel', lw2.puts === 1 && lw2.deletes === 0, JSON.stringify(lw2));
+    check('that flush takes under 250 ms', t2 < 250, `${t2.toFixed(0)} ms`);
+    check('no console errors', errors.length === 0, errors.join(' | '));
+    await browser.close();
+  }
+  // (d) a release-1 database is upgraded in place
+  {
+    const { browser, page, errors } = await open(b, { init: seedV1 });
+    await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+    check('the release-1 project is listed', (await page.locator('.card .card-name').allTextContents()).join() === SEED_DOC.name);
+    await page.locator('.card-open').click();
+    await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+    check('the release-1 project opens with the same pixels', same(await painted(page), SEED_PIXELS), JSON.stringify(await painted(page)));
+    check('body kind is image', (await page.evaluate(() => document.body.dataset.kind)) === 'image');
+    const rec = await page.evaluate(() => new Promise((resolve) => {
+      const r = indexedDB.open('pixel-studio');
+      r.onsuccess = () => {
+        const db = r.result;
+        const g = db.transaction('projects').objectStore('projects').getAll();
+        g.onsuccess = () => { db.close(); resolve({ version: db.version, stores: [...db.objectStoreNames], recs: g.result.map((x) => ({ pxs: typeof x.pxs, kind: x.kind })) }); };
+      };
+    }));
+    check('database is now version 2 with a cels store', rec.version === 2 && rec.stores.includes('cels') && rec.stores.includes('projects'), JSON.stringify(rec));
+    check('the record still has pxs and no kind', rec.recs.length === 1 && rec.recs[0].pxs === 'string' && rec.recs[0].kind === undefined, JSON.stringify(rec.recs));
+    check('no console errors', errors.length === 0, errors.join(' | '));
+    await browser.close();
+  }
+  // (e) an older tab keeps version 1 open and closes it on versionchange, as release 1 does
+  {
+    const browser = await b.launcher.launch({ headless: true });
+    const ctx = await browser.newContext({ ...b.opts });
+    await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+    const old = await ctx.newPage();
+    await old.goto(`${base}/data/palette-zombie.json`);
+    await old.evaluate((rec) => new Promise((resolve) => {
+      const r = indexedDB.open('pixel-studio', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('projects', { keyPath: 'id' }).put(rec); };
+      r.onsuccess = () => {
+        window.__v1closed = false;
+        r.result.onversionchange = () => { r.result.close(); window.__v1closed = true; };
+        resolve();
+      };
+    }), seedRecord);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    await page.goto(`${base}/?test=1`);
+    await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home', null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+    check('the older tab was asked to close its connection', await old.evaluate(() => window.__v1closed));
+    check('the app upgraded and lists the release-1 project (storage is available)', (await page.evaluate(() => !!window.__ps.store)) && (await page.locator('.card .card-name').allTextContents()).join() === SEED_DOC.name);
+    await page.locator('.card-open').click();
+    await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+    check('and opens it with the same pixels', same(await painted(page), SEED_PIXELS));
+    check('no page errors', errors.length === 0, errors.join(' | '));
+    await browser.close();
+  }
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

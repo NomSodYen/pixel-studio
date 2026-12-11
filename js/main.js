@@ -20,6 +20,7 @@ import { createSound } from './ui/sound.js';
 import { viewScale } from './core/files.js';
 import { exportPng, backupEntries, restoreFromText, pickRestoreFile, RESTORE_MAX_BYTES } from './ui/files.js';
 import { shouldRegisterSW } from './core/pwa.js';
+import * as animLib from './core/anim.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
 const settings = loadSettings();
@@ -345,6 +346,7 @@ async function openDoc(doc, { fresh = false } = {}) {
   session.history = makeHistory(); // fresh History per project, guard installed in makeHistory
   session.doc = doc;
   session.active = true;
+  document.body.dataset.kind = doc.kind || 'image';
   input.resetGestures(); // nothing from the previous project may linger in the gesture machine
   state.mirror = false;
   view.mirror = false;
@@ -370,10 +372,26 @@ async function openProject(id) {
   } finally { busy = false; }
 }
 
-async function newProject({ w, h, name }) {
+async function newProject({ kind = 'image', w, h, name, template, dirMode } = {}) {
   if (busy) return;
   busy = true;
-  try { await openDoc(createDoc({ w, h, name }), { fresh: true }); } finally { busy = false; }
+  try {
+    const doc = kind === 'character' ? animLib.createCharacter({ name, template, dirMode }) : createDoc({ w, h, name });
+    await openDoc(doc, { fresh: true });
+  } finally { busy = false; }
+}
+
+// Switch the character doc to another frame. A live stroke is cancelled and a floating selection is
+// committed first, so no pixels land in (or vanish from) the wrong frame.
+function gotoFrame(key) {
+  if (!session.active || !animLib.isCharacter(session.doc)) return false;
+  input.cancelStroke();
+  commitPending(getCtx);
+  selectionApi.clearSelection(getCtx());
+  const ok = animLib.setFrame(session.doc, key);
+  view.markDirty();
+  emit('frame');
+  return ok;
 }
 
 async function goHome() {
@@ -429,6 +447,6 @@ if (new URLSearchParams(location.search).get('test') === '1') {
     get history() { return session.history; },
     view, settings, state, sound, store, autosave, onboarding, home, input,
     get tool() { return state.toolId; },
-    setTool, setColor, openProject, goHome, newProject, doBackup, doRestore,
+    setTool, setColor, openProject, goHome, newProject, doBackup, doRestore, gotoFrame, animLib,
   };
 }

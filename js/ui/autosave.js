@@ -2,6 +2,7 @@
 // flush on demand. The core (createAutosave) has no DOM so it is unit-tested in Node;
 // attachAutosaveEvents / makeThumbDataUrl are the browser parts.
 import { flatten } from '../core/doc.js';
+import { isCharacter, frameImage, HOME_FRAME } from '../core/anim.js';
 
 export function createAutosave({ store, getDoc, makeThumb, beforeFlush, onError, onSaved, delay = 400 }) {
   let timer = 0;
@@ -79,7 +80,7 @@ const THUMB_MAX = 64;
 
 // <= 64 px on the longest side, nearest neighbour (small docs keep their native size).
 export function makeThumbDataUrl(doc) {
-  const flat = flatten(doc, { useOpacity: false });
+  const flat = isCharacter(doc) ? frameImage(doc, HOME_FRAME) : flatten(doc, { useOpacity: false });
   const src = document.createElement('canvas');
   src.width = doc.w;
   src.height = doc.h;
@@ -100,7 +101,7 @@ export function makeThumbDataUrl(doc) {
 export function attachAutosaveEvents(autosave, { isActive }) {
   document.addEventListener('ps-action', (e) => {
     if (!isActive()) return;
-    if (e.detail === 'history' || e.detail === 'rename' || e.detail === 'layer') autosave.schedule();
+    if (e.detail === 'history' || e.detail === 'rename' || e.detail === 'layer' || e.detail === 'frame' || e.detail === 'meta') autosave.schedule();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && isActive()) autosave.flush({ commit: true });

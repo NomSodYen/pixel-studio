@@ -1,10 +1,17 @@
 // IndexedDB project store. Browser only, but importing in Node is safe
 // (nothing touches indexedDB until openStore() is called).
-import { serializeDoc, parseDoc } from './pxs.js';
+import { serializeDoc, parseDoc, characterMeta, characterFromMeta } from './pxs.js';
+import { planCelWrites } from './celstore.js';
+import { isCharacter } from './anim.js';
 
 const DB_NAME = 'pixel-studio';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = 'projects';
+const CELS = 'cels';
+const BLOCKED_WAIT_MS = 5000; // how long an older tab gets to close its connection
+
+// All cel records of one project: keys 'projectId|layerId|frame'.
+const celRange = (id) => IDBKeyRange.bound(id + '|', id + '|\uffff');
 
 export class StorageError extends Error {
   constructor(message, kind = 'other', cause) {
@@ -32,13 +39,14 @@ function req(r) {
   });
 }
 
-// Run fn(objectStore) in one transaction; resolve (with fn's value) only on oncomplete.
-function tx(db, mode, fn) {
+// Run fn(projectsStore, transaction) in one transaction; resolve (with fn's value) only on oncomplete.
+// `stores` lists every store the transaction needs (use t.objectStore(CELS) for the cel store).
+function tx(db, mode, fn, stores = STORE) {
   return new Promise((resolve, reject) => {
     let t, value;
     try {
-      t = db.transaction(STORE, mode);
-      value = fn(t.objectStore(STORE));
+      t = db.transaction(stores, mode);
+      value = fn(t.objectStore(STORE), t);
       if (value && typeof value.catch === 'function') value.catch(() => {}); // tx handlers report the failure
     } catch (e) {
       reject(toStorageError(e));
@@ -57,6 +65,8 @@ function openDb() {
       return;
     }
     let r;
+    let settled = false;
+    let timer = 0;
     try {
       r = indexedDB.open(DB_NAME, DB_VERSION);
     } catch (e) {
@@ -66,10 +76,30 @@ function openDb() {
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(CELS)) db.createObjectStore(CELS, { keyPath: 'k' });
     };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(toStorageError(r.error));
-    r.onblocked = () => reject(new StorageError('IndexedDB open blocked', 'unavailable'));
+    r.onsuccess = () => {
+      clearTimeout(timer);
+      if (settled) { r.result.close(); return; } // we already gave up waiting
+      settled = true;
+      resolve(r.result);
+    };
+    r.onerror = () => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      reject(toStorageError(r.error));
+    };
+    // An older tab still holds the previous version open: release-1 tabs close on versionchange,
+    // so give it a moment before failing.
+    r.onblocked = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new StorageError('IndexedDB open blocked', 'unavailable'));
+      }, BLOCKED_WAIT_MS);
+    };
   });
 }
 
@@ -87,30 +117,65 @@ export async function openStore() {
     return d;
   };
   await connect();
-  const run = async (mode, fn) => {
+  const run = async (mode, fn, stores) => {
     try {
-      return await tx(db || (await connect()), mode, fn);
+      return await tx(db || (await connect()), mode, fn, stores);
     } catch (e) {
       if (!isStale(e)) throw e;
       db = null;
-      return tx(await connect(), mode, fn);
+      return tx(await connect(), mode, fn, stores);
     }
   };
-  return {
+  const saved = new Map(); // projectId -> Map<fullCelKey, Uint32Array> as of the last completed save/load
+  const api = {
+    lastWrite: null,
     async saveProject(doc, thumbDataUrl) {
-      let record;
+      if (!isCharacter(doc)) {
+        let record;
+        try {
+          record = { id: doc.id, name: doc.name, updatedAt: Date.now(), thumb: thumbDataUrl, pxs: serializeDoc(doc) };
+        } catch (e) {
+          throw toStorageError(e);
+        }
+        await run('readwrite', (s) => { s.put(record); });
+        return;
+      }
+      let record, plan;
       try {
-        record = { id: doc.id, name: doc.name, updatedAt: Date.now(), thumb: thumbDataUrl, pxs: serializeDoc(doc) };
+        record = { id: doc.id, name: doc.name, updatedAt: Date.now(), thumb: thumbDataUrl, kind: 'character', meta: characterMeta(doc) };
+        plan = planCelWrites(saved.get(doc.id), doc);
       } catch (e) {
         throw toStorageError(e);
       }
-      await run('readwrite', (s) => { s.put(record); });
+      await run('readwrite', (s, t) => {
+        const cs = t.objectStore(CELS);
+        s.put(record);
+        if (plan.fresh) cs.delete(celRange(doc.id));
+        for (const p of plan.puts) cs.put({ k: p.k, data: p.data });
+        for (const k of plan.deletes) cs.delete(k);
+      }, [STORE, CELS]);
+      saved.set(doc.id, plan.next); // only after the transaction completed
+      api.lastWrite = { puts: plan.puts.length, deletes: plan.deletes.length };
     },
     async loadProject(id) {
-      const rec = await run('readonly', (s) => req(s.get(id)));
+      const { rec, cels } = await run('readonly', (s, t) => new Promise((resolve, reject) => {
+        const g = s.get(id);
+        g.onerror = () => reject(toStorageError(g.error));
+        g.onsuccess = () => {
+          const rec = g.result;
+          if (!rec || rec.kind !== 'character') { resolve({ rec, cels: [] }); return; }
+          const c = t.objectStore(CELS).getAll(celRange(id));
+          c.onsuccess = () => resolve({ rec, cels: c.result });
+          c.onerror = () => reject(toStorageError(c.error));
+        };
+      }), [STORE, CELS]);
       if (!rec) throw new StorageError('Project not found', 'other');
       try {
-        return parseDoc(rec.pxs);
+        if (rec.kind !== 'character') return parseDoc(rec.pxs);
+        const cut = id.length + 1;
+        const doc = characterFromMeta(rec.meta, cels.map((c) => [c.k.slice(cut), c.data]));
+        saved.set(id, new Map(cels.map((c) => [c.k, c.data])));
+        return doc;
       } catch (e) {
         throw toStorageError(e);
       }
@@ -118,11 +183,20 @@ export async function openStore() {
     async listProjects() {
       const all = await run('readonly', (s) => req(s.getAll()));
       return all
-        .map(({ id, name, updatedAt, thumb }) => ({ id, name, updatedAt, thumb }))
+        .map(({ id, name, updatedAt, thumb, kind }) => ({ id, name, updatedAt, thumb, kind: kind || 'image' }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async deleteProject(id) {
-      await run('readwrite', (s) => { s.delete(id); });
+      await run('readwrite', (s, t) => new Promise((resolve, reject) => {
+        const g = s.get(id);
+        g.onerror = () => reject(toStorageError(g.error));
+        g.onsuccess = () => {
+          s.delete(id);
+          if (g.result && g.result.kind === 'character') t.objectStore(CELS).delete(celRange(id));
+          resolve();
+        };
+      }), [STORE, CELS]);
+      saved.delete(id);
     },
     async renameProject(id, name) {
       await run('readwrite', (s) => new Promise((resolve, reject) => {
@@ -131,17 +205,25 @@ export async function openStore() {
           const rec = g.result;
           if (!rec) { reject(new StorageError('Project not found', 'other')); return; }
           rec.name = name;
-          try {
-            const doc = parseDoc(rec.pxs);
-            doc.name = name;
-            rec.pxs = serializeDoc(doc);
-          } catch { /* keep record name only */ }
+          if (rec.kind === 'character') {
+            if (rec.meta) rec.meta.name = name;
+          } else {
+            try {
+              const doc = parseDoc(rec.pxs);
+              doc.name = name;
+              rec.pxs = serializeDoc(doc);
+            } catch { /* keep record name only */ }
+          }
           const p = s.put(rec);
           p.onsuccess = () => resolve();
           p.onerror = () => reject(toStorageError(p.error));
         };
         g.onerror = () => reject(toStorageError(g.error));
       }));
+    },
+    // Number of cel records stored for one project (test hook).
+    async countCels(projectId) {
+      return run('readonly', (s, t) => req(t.objectStore(CELS).count(celRange(projectId))), [STORE, CELS]);
     },
     async requestPersist() {
       try {
@@ -152,4 +234,5 @@ export async function openStore() {
       return false;
     },
   };
+  return api;
 }

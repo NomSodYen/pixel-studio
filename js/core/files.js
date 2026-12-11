@@ -66,6 +66,12 @@ export function planRestore(docs, existingIds, { newId, suffix }) {
     const id = newId();
     taken.add(id);
     const name = doc.name.slice(0, Math.max(0, NAME_MAX - suffix.length)) + suffix;
+    // A character doc's layer accessors are bound to the doc object, so it is never spread: rename in place.
+    if (doc.kind === 'character') {
+      doc.id = id;
+      doc.name = name;
+      return { doc, copy: true };
+    }
     return { doc: { ...doc, id, name }, copy: true };
   });
 }
