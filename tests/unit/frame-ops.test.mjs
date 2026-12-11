@@ -4,7 +4,7 @@ import { rgba, flipH } from '../../js/core/image.js';
 import { SHEET } from '../../js/core/sheet-spec.js';
 import {
   createCharacter, makeCharLayer, setCelData, peekCel, frameImage, frameKeys, poseKeys, linkSource,
-  isEmptyData, parseFrameKey, setFrame,
+  isEmptyData, parseFrameKey, setFrame, resolvedCel,
 } from '../../js/core/anim.js';
 import { History } from '../../js/core/history.js';
 import {
@@ -42,6 +42,13 @@ function snapshot(d) {
 }
 function imagesOnly(d) {
   return JSON.stringify(frameKeys(d.sheet.template).map((k) => [...frameImage(d, k).data].join(',')));
+}
+// Every layer (hidden included), every key: the resolved cel, links applied.
+function layerImages(d) {
+  return JSON.stringify(d.layers.map((L) => frameKeys(d.sheet.template).map((k) => {
+    const c = resolvedCel(d, L, k);
+    return c ? [...c.data].join(',') : '';
+  })));
 }
 function checkInvariant(d) {
   for (const dir of SHEET.dirs) {
@@ -295,6 +302,7 @@ test('mode switches: identical images, exact one-step undo', () => {
     for (const k of poseKeys('human', 'walk', 'left')) { a.cels.delete(k); b.cels.delete(k); }
     paint(a, 'attack/left/2', [[1, 1]], GREEN);
     const baseImgs = imagesOnly(d);
+    const baseLayers = layerImages(d);
     const h = new History();
     for (const mode of order) {
       const before = snapshot(d);
@@ -304,10 +312,15 @@ test('mode switches: identical images, exact one-step undo', () => {
       checkInvariant(d);
       const after = snapshot(d);
       if (mode === 'all8' || order.length === 3) assert.equal(imagesOnly(d), baseImgs, mode);
+      assert.equal(layerImages(d), baseLayers, `${mode}: per-layer pixels incl. hidden`);
       h.undo(d);
+      checkInvariant(d);
       assert.equal(snapshot(d), before);
+      assert.equal(layerImages(d), baseLayers);
       h.redo(d);
+      checkInvariant(d);
       assert.equal(snapshot(d), after);
+      assert.equal(layerImages(d), baseLayers);
     }
     assert.equal(setDirMode(d, d.sheet.dirMode).patch, null);
   }
@@ -333,4 +346,62 @@ test('invariant holds after ops on source and mirrored dirs', () => {
   copyPrevFrame(d);
   clearFrame(d);
   checkInvariant(d);
+});
+
+test('all8 -> mirror: linking rule, nothing lost, exact undo', () => {
+  const d = createCharacter({ dirMode: 'all8' });
+  d.frame = 'walk/down/0';
+  const a = d.layers[0];
+  const b = makeCharLayer(d, 'two');
+  d.layers.push(b);
+  b.visible = false;
+  a.locked = true;
+  drawAll(d, [a, b]);
+  // left: half drawn on the visible layer only
+  paint(a, 'walk/left/1', [[4, 4]], GREEN);
+  paint(a, 'attack/left/2', [[6, 5]], GREEN);
+  // up_left: pixels only on the hidden layer
+  paint(b, 'idle/up_left/0', [[8, 8]], BLUE);
+  // down_left: fully empty
+  assert.ok(![...a.cels.keys(), ...b.cels.keys()].some((k) => k.includes('/down_left/')));
+  const baseLayers = layerImages(d);
+  const before = snapshot(d);
+  const r = setDirMode(d, 'mirror');
+  assert.ok(r.patch);
+  checkInvariant(d);
+  assert.deepEqual([...d.sheet.unlinked].sort(), ['left', 'up_left']);
+  assert.equal(linkSource(d, 'down_left'), 'down_right');
+  assert.equal(linkSource(d, 'left'), null);
+  assert.equal(linkSource(d, 'up_left'), null);
+  // empty target now shows its source's mirror, on every layer
+  let seen = 0;
+  for (const L of d.layers) {
+    for (const k of poseKeys('human', 'walk', 'down_left').concat(poseKeys('human', 'idle', 'down_left'))) {
+      const src = peekCel(L, k.replace('/down_left/', '/down_right/'));
+      const got = resolvedCel(d, L, k);
+      assert.deepEqual(got && [...got.data], src && !isEmptyData(src.data) ? [...flipH(src).data] : null);
+      if (got) seen++;
+    }
+  }
+  assert.ok(seen > 0);
+  // unlinked targets keep their pixels, hidden layer included
+  assert.equal(peekCel(b, 'idle/up_left/0').data[8 * 32 + 8], BLUE);
+  assert.equal(peekCel(a, 'walk/left/1').data[4 * 32 + 4], GREEN);
+  // pixels on every layer's non-linked frames are unchanged
+  const nowLayers = JSON.parse(layerImages(d));
+  const was = JSON.parse(baseLayers);
+  const keys = frameKeys('human');
+  d.layers.forEach((L, li) => keys.forEach((k, ki) => {
+    if (parseFrameKey(k).dir !== 'down_left') assert.equal(nowLayers[li][ki], was[li][ki], `${L.name} ${k}`);
+  }));
+  const h = new History();
+  h.push(r.patch);
+  const after = snapshot(d);
+  h.undo(d);
+  checkInvariant(d);
+  assert.equal(snapshot(d), before);
+  assert.equal(d.sheet.dirMode, 'all8');
+  h.redo(d);
+  checkInvariant(d);
+  assert.equal(snapshot(d), after);
 });
