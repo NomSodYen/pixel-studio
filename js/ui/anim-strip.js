@@ -18,7 +18,7 @@ export function mountAnimStrip(root, api) {
   const ops = el('div', { class: 'fs-group fs-ops' });
   root.append(poses, thumbs, ops);
 
-  const opBtn = (op, label, ico, fn) => el('button', { class: 'fs-btn', type: 'button', 'data-op': op, 'aria-label': label, title: label, onclick: fn }, icon(ico));
+  const opBtn = (op, label, ico, fn) => el('button', { class: 'fs-btn', type: 'button', 'data-op': op, 'aria-label': label, title: label, onclick: fn }, icon(ico), el('span', { class: 'fs-lbl', text: A.short[op] }));
   const bCopy = opBtn('copy', A.copyPrev, 'copy', () => api.runOp(copyPrevFrame));
   const bLeft = opBtn('swapL', A.swapLeft, 'left', () => api.runOp((d) => swapFrame(d, -1)));
   const bRight = opBtn('swapR', A.swapRight, 'right', () => api.runOp((d) => swapFrame(d, 1)));
@@ -27,7 +27,7 @@ export function mountAnimStrip(root, api) {
     api.settings.onion = !api.settings.onion;
     api.saveSettings();
     update();
-  } }, icon('onion'));
+  } }, icon('onion'), el('span', { class: 'fs-lbl', text: A.short.onion }));
   const bFeet = el('button', { class: 'fs-feet feet-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', text: A.feet, onclick: () => toggleFeet() });
   // Stays hidden until the all-directions grid exists (Task 9).
   const bGrid = el('button', { class: 'fs-btn grid-btn', type: 'button', hidden: true, 'aria-label': A.grid, title: A.grid, onclick: () => api.openGrid() }, icon('grid'));

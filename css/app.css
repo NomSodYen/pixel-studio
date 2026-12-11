@@ -80,9 +80,10 @@ body[data-kind="character"] #framestrip { display: flex; }
 .fs-thumb canvas { width: 64px; height: 64px; image-rendering: pixelated; display: block; }
 .fs-thumb .num { position: absolute; left: 3px; bottom: 2px; font-size: 11px; color: var(--chalk); text-shadow: 1px 1px 0 #000, -1px 0 0 #000, 0 1px 0 #000; }
 .fs-thumb[aria-pressed="true"] { outline: 3px solid var(--lantern); outline-offset: -3px; }
-.fs-btn { width: 48px; height: 48px; display: grid; place-items: center; padding: 0; }
+.fs-btn { width: 48px; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; }
+.fs-lbl { font-family: "Departure", monospace; font-size: 11px; line-height: 12px; white-space: nowrap; }
 .fs-btn:disabled { opacity: 0.4; }
-.fs-feet { height: 48px; min-width: 76px; padding: 0 10px; font-size: 15px; }
+.fs-feet { height: 56px; min-width: 76px; padding: 0 10px; font-size: 15px; }
 #framestrip [hidden] { display: none; }
 .feet-pop { display: flex; flex-direction: column; gap: 4px; width: 200px; animation-name: pop-in-up; }
 @keyframes pop-in-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -273,7 +274,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 30px; background: v
 .lbtn.del:not(:disabled) { color: #f08a72; }
 
 /* toasts */
-#toasts { position: fixed; left: 0; right: 0; bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px) + 14px); display: flex; justify-content: center; pointer-events: none; z-index: 60; }
+#toasts { position: fixed; left: 0; right: 0; bottom: calc(84px + var(--safe-b) + var(--selbar-h, 0px) + var(--strip-h, 0px) + 14px); display: flex; justify-content: center; pointer-events: none; z-index: 60; }
 .toast { background: var(--cloth); color: var(--chalk); font-size: 15px; line-height: 1.5; padding: 10px 16px; max-width: min(520px, calc(100vw - 32px)); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); border-left: 4px solid var(--dust); animation: toast-in 160ms ease-out; }
 .toast.warn { border-left-color: var(--lantern); }
 @keyframes toast-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }

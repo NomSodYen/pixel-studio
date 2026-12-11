@@ -12,6 +12,7 @@ export const TH = {
     pose: (name, n) => `${name} ${n} เฟรม`,
     frame: (i) => `เฟรม ${i}`,
     copyPrev: 'คัดลอกเฟรมก่อนหน้า',
+    short: { copy: 'คัดลอก', swapL: 'สลับ ◀', swapR: 'สลับ ▶', clear: 'ล้าง', onion: 'ภาพจาง' },
     swapLeft: 'สลับกับเฟรมซ้าย ◀',
     swapRight: 'สลับกับเฟรมขวา ▶',
     clear: 'ล้างเฟรม',

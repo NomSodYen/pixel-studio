@@ -860,6 +860,28 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   check(`${tag}: linked frame shows the banner`, ov.bannerShown, JSON.stringify(ov));
   check(`${tag}: neither the pad nor the banner covers the fitted canvas (linked frame)`, !ov.padHit && !ov.bannerHit, JSON.stringify(ov));
   check(`${tag}: pad and banner buttons are at least 44 px, zoom is an integer (linked frame)`, ov.minBtn >= 43.5 && Number.isInteger(ov.zoom), JSON.stringify(ov));
+  const lbls = await page.evaluate(() => [...document.querySelectorAll('#framestrip .fs-btn')].filter((b) => b.offsetParent !== null).map((b) => {
+    const l = b.querySelector('.fs-lbl');
+    return { n: b.dataset.op || b.className, t: l ? l.textContent.trim() : '', h: l ? l.getBoundingClientRect().height : 0 };
+  }));
+  check(`${tag}: every op button shows a visible label`, lbls.length === 5 && lbls.every((x) => x.t && x.h >= 1), JSON.stringify(lbls));
+  // pose changes must not re-fit the canvas (landscape: the 6-frame poses keep the strip on one row)
+  const geo = () => page.evaluate(() => {
+    const v = window.__ps.view.view, st = document.getElementById('framestrip').getBoundingClientRect();
+    const tops = new Set([...document.querySelectorAll('#framestrip button')].filter((b) => b.offsetParent !== null).map((b) => Math.round(b.getBoundingClientRect().top / 40)));
+    return { zoom: v.zoom, panX: v.panX, panY: v.panY, h: Math.round(st.height), w: Math.round(st.width), right: Math.round(Math.max(...[...document.querySelectorAll('#framestrip button')].filter((b) => b.offsetParent !== null).map((b) => b.getBoundingClientRect().right))) };
+  });
+  await page.locator('#framestrip [data-pose="idle"]').click();
+  const g0 = await geo();
+  await page.locator('#framestrip [data-pose="attack"]').click();
+  await page.waitForTimeout(150);
+  const g1 = await geo();
+  await page.locator('#framestrip [data-pose="idle"]').click();
+  await page.waitForTimeout(150);
+  const g2 = await geo();
+  console.log(`  ${tag}: strip content right edge on idle ${g0.right}, on attack ${g1.right} (viewport ${r.vw}), strip height ${g0.h}/${g1.h}`);
+  check(`${tag}: idle -> attack -> idle keeps zoom, canvas rect and strip height`, g0.zoom === g1.zoom && g1.zoom === g2.zoom && g0.panX === g1.panX && g0.panY === g1.panY && g0.panX === g2.panX && g0.panY === g2.panY && g0.h === g1.h && g1.h === g2.h, JSON.stringify([g0, g1, g2]));
+  if (!tag.includes('portrait')) check(`${tag}: strip stays one row on attack`, g1.h <= 90, JSON.stringify(g1));
   await shot(page, file);
   check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
   // back to an image doc: the strip disappears again and the fit is the release-1 fit
