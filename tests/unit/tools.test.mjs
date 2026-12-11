@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rgba, TRANSPARENT } from '../../js/core/image.js';
+import { createDoc, setLayerProp } from '../../js/core/doc.js';
+import { History } from '../../js/core/history.js';
+import { TOOLS, selectionApi } from '../../js/core/tools.js';
+
+const RED = rgba(255, 0, 0);
+const BLUE = rgba(0, 0, 255);
+
+function setup(w = 8, h = 8, extra = {}) {
+  const doc = createDoc({ w, h });
+  const history = new History();
+  const picked = [];
+  const ctx = { doc, history, color: RED, mirror: false, filled: false, setColor: (c) => picked.push(c), ...extra };
+  return { doc, history, ctx, picked, img: () => doc.layers[doc.active].img };
+}
+const lit = (img) => { const o = []; for (let i = 0; i < img.data.length; i++) if (img.data[i]) o.push([i % img.w, (i / img.w) | 0]); return o; };
+
+test('pen stroke is one undo step', () => {
+  const { doc, history, ctx, img } = setup();
+  const t = TOOLS.pen;
+  t.down(ctx, 0, 0); t.move(ctx, 1, 1); t.move(ctx, 2, 2); t.up(ctx, 3, 3);
+  assert.equal(history.undoStack.length, 1);
+  for (let i = 0; i < 4; i++) assert.equal(img().get(i, i), RED);
+  history.undo(doc);
+  assert.equal(lit(img()).length, 0);
+});
+
+test('pen drops L-corner pixels', () => {
+  const { ctx, img } = setup();
+  const t = TOOLS.pen;
+  t.down(ctx, 0, 0); t.move(ctx, 1, 0); t.move(ctx, 1, 1); t.up(ctx);
+  assert.equal(img().get(1, 0), TRANSPARENT);
+  assert.equal(img().get(0, 0), RED);
+  assert.equal(img().get(1, 1), RED);
+});
+
+test('mirror paints the opposite pixel', () => {
+  const { ctx, img } = setup(32, 8, { mirror: true });
+  TOOLS.pen.down(ctx, 2, 3); TOOLS.pen.up(ctx);
+  assert.equal(img().get(2, 3), RED);
+  assert.equal(img().get(29, 3), RED);
+});
+
+test('locked / hidden layer is blocked', () => {
+  const { doc, history, ctx, img } = setup();
+  setLayerProp(doc, 0, 'locked', true);
+  assert.deepEqual(TOOLS.pen.down(ctx, 1, 1), { blocked: 'locked' });
+  TOOLS.pen.move(ctx, 2, 2); TOOLS.pen.up(ctx);
+  assert.equal(history.undoStack.length, 0);
+  assert.equal(lit(img()).length, 0);
+  setLayerProp(doc, 0, 'locked', false);
+  setLayerProp(doc, 0, 'visible', false);
+  assert.deepEqual(TOOLS.fill.down(ctx, 1, 1), { blocked: 'hidden' });
+});
+
+test('move/up without down are no-ops; double down commits previous', () => {
+  const { ctx, history } = setup();
+  TOOLS.pen.move(ctx, 1, 1); TOOLS.pen.up(ctx, 1, 1);
+  assert.equal(history.undoStack.length, 0);
+  TOOLS.pen.down(ctx, 0, 0); TOOLS.pen.down(ctx, 5, 5); TOOLS.pen.up(ctx);
+  assert.equal(history.undoStack.length, 2);
+});
+
+test('non-integer coords do not hang', () => {
+  const { ctx, img } = setup();
+  TOOLS.pen.down(ctx, 0.5, 0.5); TOOLS.pen.move(ctx, 3.7, 2.2); TOOLS.pen.up(ctx);
+  assert.equal(img().get(3, 2), RED);
+});
+
+test('eraser clears', () => {
+  const { ctx, img, history } = setup();
+  TOOLS.pen.down(ctx, 1, 1); TOOLS.pen.up(ctx);
+  TOOLS.eraser.down(ctx, 1, 1); TOOLS.eraser.up(ctx);
+  assert.equal(img().get(1, 1), TRANSPARENT);
+  assert.equal(history.undoStack.length, 2);
+});
+
+test('fill: same color pushes nothing; 256x256 is one undo step', () => {
+  const { doc, ctx, history, img } = setup(256, 256);
+  TOOLS.fill.down(ctx, 10, 10);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(img().get(255, 255), RED);
+  TOOLS.fill.down(ctx, 10, 10);
+  assert.equal(history.undoStack.length, 1);
+  history.undo(doc);
+  assert.equal(img().get(255, 255), TRANSPARENT);
+});
+
+test('cancel mid-stroke leaves pixels and history unchanged', () => {
+  const { ctx, history, img } = setup();
+  TOOLS.pen.down(ctx, 0, 0); TOOLS.pen.move(ctx, 4, 4);
+  TOOLS.pen.cancel(ctx);
+  assert.equal(lit(img()).length, 0);
+  assert.equal(history.undoStack.length, 0);
+  TOOLS.rect.down(ctx, 0, 0); TOOLS.rect.move(ctx, 4, 4); TOOLS.rect.cancel(ctx);
+  assert.equal(lit(img()).length, 0);
+  assert.equal(history.undoStack.length, 0);
+});
+
+test('shapes: preview then one patch; filled flag', () => {
+  const { ctx, history, img } = setup();
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.move(ctx, 5, 5); TOOLS.rect.move(ctx, 3, 3); TOOLS.rect.up(ctx);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(lit(img()).length, 8); // 3x3 outline
+  ctx.filled = true;
+  TOOLS.ellipse.down(ctx, 0, 0); TOOLS.ellipse.up(ctx, 6, 6);
+  assert.equal(img().get(3, 3), RED);
+  assert.equal(history.undoStack.length, 2);
+  TOOLS.line.down(ctx, 0, 7); TOOLS.line.up(ctx, 7, 7);
+  assert.equal(img().get(4, 7), RED);
+});
+
+test('picker samples flattened doc; transparent does not call setColor', () => {
+  const { ctx, picked } = setup();
+  TOOLS.pen.down(ctx, 2, 2); TOOLS.pen.up(ctx);
+  TOOLS.picker.down(ctx, 5, 5); TOOLS.picker.up(ctx);
+  assert.equal(picked.length, 0);
+  TOOLS.picker.down(ctx, 2, 2); TOOLS.picker.up(ctx);
+  assert.deepEqual(picked, [RED]);
+});
+
+function selectRect(ctx, x0, y0, x1, y1) {
+  TOOLS.select.down(ctx, x0, y0); TOOLS.select.move(ctx, x1, y1); TOOLS.select.up(ctx, x1, y1);
+}
+
+test('select-move 2x2 block by +3 then commit: one undo restores both', () => {
+  const { doc, ctx, history, img } = setup();
+  ctx.color = BLUE; ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  assert.equal(history.undoStack.length, 1);
+  selectRect(ctx, 1, 1, 2, 2);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.move(ctx, 3, 1); TOOLS.select.move(ctx, 4, 1); TOOLS.select.up(ctx, 4, 1);
+  assert.equal(selectionApi.isFloating(), true);
+  assert.equal(img().get(1, 1), TRANSPARENT); // lifted
+  assert.equal(history.undoStack.length, 1);
+  selectionApi.commitSelection(ctx);
+  assert.equal(history.undoStack.length, 2);
+  for (const [x, y] of [[4, 1], [5, 1], [4, 2], [5, 2]]) assert.equal(img().get(x, y), BLUE);
+  for (const [x, y] of [[1, 1], [2, 1], [1, 2], [2, 2]]) assert.equal(img().get(x, y), TRANSPARENT);
+  history.undo(doc);
+  for (const [x, y] of [[1, 1], [2, 1], [1, 2], [2, 2]]) assert.equal(img().get(x, y), BLUE);
+  assert.equal(lit(img()).length, 4);
+  selectionApi.clearSelection(ctx);
+});
+
+test('select: clipped at edge, flip/rotate/delete one patch each, safe when empty', () => {
+  const { ctx, history, img } = setup();
+  selectionApi.clearSelection(ctx);
+  selectionApi.commitSelection(ctx);
+  selectionApi.selectionFlipH(ctx);
+  selectionApi.deleteSelection(ctx);
+  assert.equal(history.undoStack.length, 0);
+  TOOLS.pen.down(ctx, 0, 0); TOOLS.pen.up(ctx, 0, 0);
+  assert.equal(history.undoStack.length, 1);
+  selectRect(ctx, 0, 0, 1, 0);
+  selectionApi.selectionFlipH(ctx);
+  assert.equal(history.undoStack.length, 2);
+  assert.equal(img().get(1, 0), RED);
+  selectionApi.selectionRotate90(ctx);
+  assert.equal(history.undoStack.length, 3);
+  assert.deepEqual(selectionApi.getSelection(), { x: 0, y: 0, w: 1, h: 2 });
+  assert.equal(img().get(0, 1), RED);
+  selectionApi.deleteSelection(ctx);
+  assert.equal(history.undoStack.length, 4);
+  assert.equal(lit(img()).length, 0);
+  // clipped move
+  TOOLS.pen.down(ctx, 6, 6); TOOLS.pen.up(ctx, 7, 6);
+  selectRect(ctx, 6, 6, 7, 6);
+  TOOLS.select.down(ctx, 6, 6); TOOLS.select.up(ctx, 7, 6);
+  selectionApi.commitSelection(ctx);
+  assert.equal(img().get(7, 6), RED);
+  assert.equal(img().get(6, 6), TRANSPARENT);
+  selectionApi.clearSelection(ctx);
+});
+
+test('select on locked layer: move blocked, delete blocked', () => {
+  const { doc, ctx } = setup();
+  selectRect(ctx, 0, 0, 2, 2);
+  setLayerProp(doc, 0, 'locked', true);
+  assert.deepEqual(TOOLS.select.down(ctx, 1, 1), { blocked: 'locked' });
+  assert.deepEqual(selectionApi.deleteSelection(ctx), { blocked: 'locked' });
+  selectionApi.clearSelection(ctx);
+});
