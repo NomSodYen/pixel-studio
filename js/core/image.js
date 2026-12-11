@@ -157,3 +157,27 @@ export function rotate90(img) {
   }
   return o;
 }
+
+// Bottom -> top, non-premultiplied source-over. parts: [{img, alpha}] with alpha 0..1 multiplying the
+// image's own alpha. All images are w x h.
+export function compositeImages(w, h, parts) {
+  const out = new PixelImage(w, h);
+  const n = w * h;
+  for (let i = 0; i < n; i++) {
+    let r = 0, g = 0, b = 0, a = 0; // non-premultiplied, a in 0..1
+    for (const P of parts) {
+      const c = P.img.data[i];
+      const sa = ((c >>> 24) / 255) * P.alpha;
+      if (sa <= 0) continue;
+      const oa = sa + a * (1 - sa);
+      r = ((c & 255) * sa + r * a * (1 - sa)) / oa;
+      g = (((c >>> 8) & 255) * sa + g * a * (1 - sa)) / oa;
+      b = (((c >>> 16) & 255) * sa + b * a * (1 - sa)) / oa;
+      a = oa;
+    }
+    if (a > 0) {
+      out.data[i] = ((Math.round(a * 255) << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r)) >>> 0;
+    }
+  }
+  return out;
+}

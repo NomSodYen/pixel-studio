@@ -1,6 +1,7 @@
 // Document model: layers and layer operations. No DOM, no deps.
 // Every layer op mutates the doc and returns a Patch (or null when nothing happened).
-import { PixelImage } from './image.js';
+import { PixelImage, compositeImages } from './image.js';
+import { isCharacter, makeCharLayer } from './anim.js';
 
 function makeLayer(w, h, name) {
   return {
@@ -30,7 +31,8 @@ export function clampActive(doc) {
 
 export function addLayer(doc, name) {
   const activeBefore = doc.active;
-  const layer = makeLayer(doc.w, doc.h, name || `เลเยอร์ ${doc.layers.length + 1}`);
+  const lname = name || `เลเยอร์ ${doc.layers.length + 1}`;
+  const layer = isCharacter(doc) ? makeCharLayer(doc, lname) : makeLayer(doc.w, doc.h, lname);
   const index = doc.active + 1;
   doc.layers.splice(index, 0, layer);
   doc.active = index;
@@ -70,24 +72,7 @@ export function setLayerProp(doc, index, key, value) {
 // Visible layers bottom -> top, source-over. Layer opacity is a VIEW setting (spec 7.2): the
 // on-screen canvas passes useOpacity:true (the default); export, the picker and thumbnails pass false.
 export function flatten(doc, { useOpacity = true } = {}) {
-  const out = new PixelImage(doc.w, doc.h);
-  const n = doc.w * doc.h;
-  for (let i = 0; i < n; i++) {
-    let r = 0, g = 0, b = 0, a = 0; // non-premultiplied, a in 0..1
-    for (const L of doc.layers) {
-      if (!L.visible) continue;
-      const c = L.img.data[i];
-      const sa = ((c >>> 24) / 255) * (useOpacity ? L.opacity : 1);
-      if (sa <= 0) continue;
-      const oa = sa + a * (1 - sa);
-      r = ((c & 255) * sa + r * a * (1 - sa)) / oa;
-      g = (((c >>> 8) & 255) * sa + g * a * (1 - sa)) / oa;
-      b = (((c >>> 16) & 255) * sa + b * a * (1 - sa)) / oa;
-      a = oa;
-    }
-    if (a > 0) {
-      out.data[i] = ((Math.round(a * 255) << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r)) >>> 0;
-    }
-  }
-  return out;
+  const parts = [];
+  for (const L of doc.layers) if (L.visible) parts.push({ img: L.img, alpha: useOpacity ? L.opacity : 1 });
+  return compositeImages(doc.w, doc.h, parts);
 }
