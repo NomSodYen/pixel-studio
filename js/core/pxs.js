@@ -121,8 +121,16 @@ export function parseBackup(text) {
     throw new PxsError('ไฟล์นี้มาจากเวอร์ชันใหม่กว่า กรุณาอัปเดตแอป');
   }
   if (!Array.isArray(o.projects)) throw new PxsError('ไฟล์สำรองเสียหาย');
-  return o.projects.map((p) => {
-    if (!p || typeof p.updatedAt !== 'number') throw new PxsError('ไฟล์สำรองเสียหาย');
-    return { doc: objectToDoc(p.doc), updatedAt: p.updatedAt };
+  const projects = [];
+  const skipped = [];
+  o.projects.forEach((p, index) => {
+    try {
+      if (!p || typeof p !== 'object' || typeof p.updatedAt !== 'number') throw new PxsError('ไฟล์สำรองเสียหาย');
+      projects.push({ doc: objectToDoc(p.doc), updatedAt: p.updatedAt });
+    } catch (e) {
+      const name = p && p.doc && typeof p.doc.name === 'string' ? p.doc.name : '';
+      skipped.push({ index, name, reason: e instanceof PxsError ? e.message : 'ไฟล์สำรองเสียหาย' });
+    }
   });
+  return { projects, skipped };
 }

@@ -15,7 +15,7 @@ export class StorageError extends Error {
   }
 }
 
-function toStorageError(err) {
+export function toStorageError(err) {
   if (err instanceof StorageError) return err;
   const name = err && err.name;
   let kind = 'other';
@@ -77,13 +77,22 @@ export async function openStore() {
   const db = await openDb();
   return {
     async saveProject(doc, thumbDataUrl) {
-      const record = { id: doc.id, name: doc.name, updatedAt: Date.now(), thumb: thumbDataUrl, pxs: serializeDoc(doc) };
+      let record;
+      try {
+        record = { id: doc.id, name: doc.name, updatedAt: Date.now(), thumb: thumbDataUrl, pxs: serializeDoc(doc) };
+      } catch (e) {
+        throw toStorageError(e);
+      }
       await tx(db, 'readwrite', (s) => { s.put(record); });
     },
     async loadProject(id) {
       const rec = await tx(db, 'readonly', (s) => req(s.get(id)));
       if (!rec) throw new StorageError('Project not found', 'other');
-      return parseDoc(rec.pxs);
+      try {
+        return parseDoc(rec.pxs);
+      } catch (e) {
+        throw toStorageError(e);
+      }
     },
     async listProjects() {
       const all = await tx(db, 'readonly', (s) => req(s.getAll()));

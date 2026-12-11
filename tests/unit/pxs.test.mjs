@@ -96,16 +96,45 @@ test('backup round-trip with 3 projects preserves order and updatedAt', () => {
   ];
   const text = serializeBackup(entries);
   assert.equal(JSON.parse(text).format, 'pxs-backup');
-  const back = parseBackup(text);
-  assert.equal(back.length, 3);
-  back.forEach((b, i) => {
+  const { projects, skipped } = parseBackup(text);
+  assert.deepEqual(skipped, []);
+  assert.equal(projects.length, 3);
+  projects.forEach((b, i) => {
     assert.equal(b.updatedAt, entries[i].updatedAt);
     assert.equal(b.doc.name, entries[i].doc.name);
     assert.deepEqual([...b.doc.layers[0].img.data], [...entries[i].doc.layers[0].img.data]);
   });
 });
 
-test('parseBackup rejects wrong format, new version, bad JSON', () => {
+test('parseBackup skips a corrupt project and reports it', () => {
+  const entries = [
+    { doc: sampleDoc('A'), updatedAt: 1 },
+    { doc: sampleDoc('ชื่อเสีย'), updatedAt: 2 },
+    { doc: sampleDoc('C'), updatedAt: 3 },
+  ];
+  const o = JSON.parse(serializeBackup(entries));
+  o.projects[1].doc.layers[0].data = o.projects[1].doc.layers[0].data.slice(0, -8);
+  const { projects, skipped } = parseBackup(JSON.stringify(o));
+  assert.deepEqual(projects.map((p) => p.doc.name), ['A', 'C']);
+  assert.deepEqual(projects.map((p) => p.updatedAt), [1, 3]);
+  assert.deepEqual(skipped, [{ index: 1, name: 'ชื่อเสีย', reason: 'ข้อมูลภาพในไฟล์เสียหาย' }]);
+});
+
+test('parseBackup skips non-object entries with empty name', () => {
+  const o = JSON.parse(serializeBackup([{ doc: sampleDoc('A'), updatedAt: 1 }]));
+  o.projects.push(null, { updatedAt: 'x', doc: {} });
+  const { projects, skipped } = parseBackup(JSON.stringify(o));
+  assert.equal(projects.length, 1);
+  assert.deepEqual(skipped.map((s) => [s.index, s.name]), [[1, ''], [2, '']]);
+  assert.ok(skipped.every((s) => s.reason.length > 0));
+});
+
+test('empty backup and serializeBackup([]) round-trip', () => {
+  assert.deepEqual(parseBackup(serializeBackup([])), { projects: [], skipped: [] });
+  assert.deepEqual(parseBackup(JSON.stringify({ format: 'pxs-backup', version: 1, projects: [] })), { projects: [], skipped: [] });
+});
+
+test('parseBackup rejects bad envelope', () => {
   assert.throws(() => parseBackup('{x'), PxsError);
   assert.throws(() => parseBackup(JSON.stringify({ format: 'pxs', version: 1, projects: [] })), PxsError);
   assert.throws(() => parseBackup(JSON.stringify({ format: 'pxs-backup', version: 2, projects: [] })), PxsError);
