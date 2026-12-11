@@ -27,6 +27,8 @@ test('counts and keys', () => {
   assert.equal(isFrameKey('human', 'walk/sideways/0'), false);
   assert.deepEqual(parseFrameKey('walk/right/2'), { anim: 'walk', dir: 'right', index: 2 });
   assert.equal(parseFrameKey('nope'), null);
+  assert.equal(isFrameKey('human', 'walk/right/01'), false);
+  assert.equal(isFrameKey('human', 'walk/right/1'), true);
   assert.deepEqual(poseKeys('human', 'hurt', 'up'), ['hurt/up/0', 'hurt/up/1', 'hurt/up/2']);
 });
 

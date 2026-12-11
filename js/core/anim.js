@@ -14,7 +14,7 @@ export function frameKey(anim, dir, index) {
 export function parseFrameKey(key) {
   if (typeof key !== 'string') return null;
   const p = key.split('/');
-  if (p.length !== 3 || !/^\d+$/.test(p[2])) return null;
+  if (p.length !== 3 || !/^\d+$/.test(p[2]) || String(Number(p[2])) !== p[2]) return null;
   return { anim: p[0], dir: p[1], index: Number(p[2]) };
 }
 

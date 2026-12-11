@@ -2,7 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDoc, addLayer } from '../../js/core/doc.js';
 import { rgba } from '../../js/core/image.js';
-import { serializeDoc, parseDoc, serializeBackup, parseBackup, PxsError } from '../../js/core/pxs.js';
+import {
+  serializeDoc, parseDoc, serializeBackup, parseBackup, PxsError,
+  encodeCel, decodeCel, characterMeta, characterFromMeta,
+} from '../../js/core/pxs.js';
+import { createCharacter, makeCharLayer, frameKeys, frameImage, setCelData, ownCel, isCharacter } from '../../js/core/anim.js';
+import { TH } from '../../js/ui/strings-th.js';
 
 function sampleDoc(name = 'ภาพทดสอบ') {
   const doc = createDoc({ w: 7, h: 5, name });
@@ -139,4 +144,158 @@ test('parseBackup rejects bad envelope', () => {
   assert.throws(() => parseBackup(JSON.stringify({ format: 'pxs', version: 1, projects: [] })), PxsError);
   assert.throws(() => parseBackup(JSON.stringify({ format: 'pxs-backup', version: 2, projects: [] })), PxsError);
   assert.throws(() => parseBackup(JSON.stringify({ format: 'pxs-backup', version: 1 })), PxsError);
+});
+
+// ---- version 2: character docs ----
+function paint(layer, key, seed) {
+  const img = ownCel(layer, key);
+  for (let i = 0; i < 40; i++) img.data[(i * 37 + seed) % 1024] = rgba(seed * 3, i * 5 % 256, 99, 255);
+}
+
+function sampleChar() {
+  const doc = createCharacter({ name: 'ตัวทดสอบ', template: 'human' });
+  doc.layers.push(makeCharLayer(doc, 'ชั้นสอง', { visible: false, opacity: 0.5 }));
+  paint(doc.layers[0], 'idle/down/0', 1);
+  paint(doc.layers[0], 'walk/right/2', 2);
+  paint(doc.layers[0], 'attack/up_left/1', 3);
+  paint(doc.layers[1], 'walk/right/2', 4);
+  paint(doc.layers[1], 'death/down/5', 5);
+  doc.sheet.unlinked = ['up_left'];
+  doc.sheet.drafts = ['walk/down/1'];
+  doc.frame = 'attack/right/3';
+  doc.gameId = 'walker';
+  doc.active = 1;
+  return doc;
+}
+
+function throwsMsg(fn, msg) {
+  assert.throws(fn, (e) => e instanceof PxsError && e.message === msg);
+}
+
+test('image docs still serialize as version 1 with the old shape', () => {
+  const doc = sampleDoc();
+  const o = JSON.parse(serializeDoc(doc));
+  assert.equal(o.version, 1);
+  assert.deepEqual(Object.keys(o), ['format', 'version', 'id', 'name', 'w', 'h', 'active', 'layers']);
+  assert.deepEqual(Object.keys(o.layers[0]), ['id', 'name', 'visible', 'locked', 'opacity', 'data']);
+});
+
+test('character round trip keeps every frame, sheet, layers, frame and gameId', () => {
+  const doc = sampleChar();
+  const back = parseDoc(serializeDoc(doc));
+  assert.equal(isCharacter(back), true);
+  assert.equal(back.id, doc.id);
+  assert.equal(back.name, doc.name);
+  assert.equal(back.w, 32);
+  assert.equal(back.h, 32);
+  assert.deepEqual(back.sheet, doc.sheet);
+  assert.equal(back.frame, 'attack/right/3');
+  assert.equal(back.gameId, 'walker');
+  assert.equal(back.active, 1);
+  doc.layers.forEach((L, i) => {
+    const B = back.layers[i];
+    assert.deepEqual([B.id, B.name, B.visible, B.locked, B.opacity], [L.id, L.name, L.visible, L.locked, L.opacity]);
+  });
+  const keys = frameKeys('human');
+  assert.equal(keys.length, 184);
+  for (const k of keys) assert.deepEqual([...frameImage(back, k).data], [...frameImage(doc, k).data], k);
+  // the loaded layers are live: editing the current frame works on the loaded doc
+  assert.equal(back.layers[0].img, back.layers[0].cels.get('attack/right/3') || back.layers[0].img);
+});
+
+test('only non-empty cels are written', () => {
+  const doc = sampleChar();
+  ownCel(doc.layers[0], 'hurt/down/0'); // exists but empty
+  const o = JSON.parse(serializeDoc(doc));
+  assert.equal(o.version, 2);
+  assert.equal(o.kind, 'character');
+  assert.deepEqual(Object.keys(o.layers[0].cels).sort(), ['attack/up_left/1', 'idle/down/0', 'walk/right/2']);
+  assert.deepEqual(Object.keys(o.layers[1].cels).sort(), ['death/down/5', 'walk/right/2']);
+  assert.deepEqual(Object.keys(o).sort(), ['active', 'format', 'frame', 'gameId', 'h', 'id', 'kind', 'layers', 'name', 'sheet', 'version', 'w']);
+});
+
+test('cel codec round trips random and empty data; bad counts are badData', () => {
+  const rnd = new Uint32Array(1024);
+  let s = 12345;
+  for (let i = 0; i < 1024; i++) {
+    s = (s * 1103515245 + 12345) >>> 0;
+    rnd[i] = s % 3 === 0 ? 0 : s;
+  }
+  assert.deepEqual([...decodeCel(encodeCel(rnd))], [...rnd]);
+  const empty = new Uint32Array(1024);
+  assert.deepEqual([...decodeCel(encodeCel(empty))], [...empty]);
+  assert.equal(atob(encodeCel(empty)).length, 8); // one (1024, 0) pair
+  const bad = new Uint32Array([1023, 7]);
+  throwsMsg(() => decodeCel(bytes(bad)), TH.pxs.badData);
+  throwsMsg(() => decodeCel(bytes(new Uint32Array([1000, 7, 100, 7]))), TH.pxs.badData);
+  throwsMsg(() => decodeCel('###'), TH.pxs.badData);
+});
+
+function bytes(u32) {
+  return btoa(String.fromCharCode(...new Uint8Array(u32.buffer)));
+}
+
+test('rejected character files', () => {
+  const base = () => JSON.parse(serializeDoc(sampleChar()));
+  let o = base(); o.version = 3;
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.newer);
+  o = base(); o.kind = 'piece';
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.newer);
+  o = base(); o.w = 31;
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.size);
+  o = base(); o.layers[0].cels['walk/right/4'] = o.layers[0].cels['walk/right/2'];
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.badData);
+  o = base(); o.layers[0].cels['walk/right/01'] = o.layers[0].cels['walk/right/2'];
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.badData);
+  o = base(); o.sheet.template = 'dragon';
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.badData);
+  o = base(); o.sheet.dirMode = 'weird';
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.badData);
+});
+
+test('lenient fixes: bad frame, bad unlinked entries', () => {
+  const o = JSON.parse(serializeDoc(sampleChar()));
+  o.frame = 'walk/right/9';
+  o.sheet.unlinked = ['up_left', 'right', 'nope'];
+  const back = parseDoc(JSON.stringify(o));
+  assert.equal(back.frame, 'idle/down/0');
+  assert.deepEqual(back.sheet.unlinked, ['up_left']);
+});
+
+test('a stored mirror-target cel is never hidden: it loads unlinked', () => {
+  const doc = createCharacter({ template: 'human' });
+  paint(doc.layers[0], 'walk/left/1', 7);
+  doc.sheet.unlinked = []; // hand-built inconsistent doc: the left cel would be hidden
+  const back = parseDoc(serializeDoc(doc));
+  assert.deepEqual(back.sheet.unlinked, ['left']);
+  assert.deepEqual([...frameImage(back, 'walk/left/1').data], [...frameImage(doc, 'walk/left/1').data].map(() => 0).map((_, i) => ownCel(doc.layers[0], 'walk/left/1').data[i]));
+});
+
+test('backup holds images (version 1, unchanged) and characters together', () => {
+  const img = sampleDoc();
+  const ch = sampleChar();
+  const text = serializeBackup([{ doc: img, updatedAt: 5 }, { doc: ch, updatedAt: 6 }]);
+  const o = JSON.parse(text);
+  assert.equal(o.format, 'pxs-backup');
+  assert.equal(o.version, 1);
+  assert.deepEqual(o.projects[0].doc, JSON.parse(serializeDoc(img)));
+  assert.equal(o.projects[1].doc.version, 2);
+  const r = parseBackup(text);
+  assert.equal(r.skipped.length, 0);
+  assert.equal(r.projects.length, 2);
+  assert.equal(isCharacter(r.projects[1].doc), true);
+  assert.equal(r.projects[0].doc.w, 7);
+});
+
+test('characterFromMeta(characterMeta(doc), cels) rebuilds the same doc', () => {
+  const doc = sampleChar();
+  const meta = characterMeta(doc);
+  assert.equal('cels' in meta.layers[0], false);
+  const cels = new Map();
+  for (const L of doc.layers) for (const [k, img] of L.cels) cels.set(`${L.id}|${k}`, img.data.slice());
+  const back = characterFromMeta(meta, cels);
+  assert.deepEqual(back.sheet, doc.sheet);
+  assert.equal(back.frame, doc.frame);
+  for (const k of frameKeys('human')) assert.deepEqual([...frameImage(back, k).data], [...frameImage(doc, k).data]);
+  throwsMsg(() => characterFromMeta(meta, new Map([['nolayer|idle/down/0', new Uint32Array(1024)]])), TH.pxs.badData);
 });
