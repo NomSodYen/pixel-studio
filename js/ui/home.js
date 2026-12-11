@@ -26,6 +26,7 @@ export function relativeThai(ts, now = Date.now()) {
   return thaiDate(ts);
 }
 
+const NAME_MAX = 32;
 const PRESETS = [16, 32, 64, 128];
 const SIZE_OK = (s) => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 256;
 
@@ -95,7 +96,7 @@ export function mountHome(root, api) {
   }
 
   function renameDialog(p) {
-    const input = el('input', { class: 'field', type: 'text', maxlength: '32', value: p.name, 'aria-label': H.nameLabel });
+    const input = el('input', { class: 'field', type: 'text', maxlength: String(NAME_MAX), value: p.name, 'aria-label': H.nameLabel });
     const save = async () => {
       const v = input.value.trim();
       if (!v || v === p.name) return;
@@ -141,7 +142,7 @@ export function mountHome(root, api) {
       const store = api.getStore();
       const doc = await store.loadProject(p.id);
       doc.id = crypto.randomUUID();
-      doc.name = `${p.name}${H.copySuffix}`.slice(0, 40);
+      doc.name = p.name.slice(0, NAME_MAX - H.copySuffix.length) + H.copySuffix;
       await store.saveProject(doc, p.thumb);
       await refresh();
       toast(H.copied);
@@ -174,7 +175,7 @@ export function mountHome(root, api) {
     const wIn = numField(N.width, size.w);
     const hIn = numField(N.height, size.h);
     const err = el('p', { class: 'field-error', role: 'alert', hidden: true, text: N.invalid });
-    const nameIn = el('input', { class: 'field', type: 'text', maxlength: '32', value: N.defaultName(n), 'aria-label': N.name });
+    const nameIn = el('input', { class: 'field', type: 'text', maxlength: String(NAME_MAX), value: N.defaultName(n), 'aria-label': N.name });
     nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
 
     const body = el('div', { class: 'new-sheet' },

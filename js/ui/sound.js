@@ -7,7 +7,8 @@ export function createSound(settings) {
   let noise = null;
   const played = []; // names of sounds requested while enabled (used by tests)
 
-  function ensure() {
+  // Only the unlock handler (a real gesture) may create the context.
+  function create() {
     if (ctx) return ctx;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
@@ -20,9 +21,14 @@ export function createSound(settings) {
     return ctx;
   }
 
+  const running = () => !!ctx && ctx.state === 'running';
+  // 'interrupted' (iOS, after a call or app switch) is treated like 'suspended'.
   function unlock() {
-    const c = ensure();
-    if (c && c.state === 'suspended') c.resume().catch(() => {});
+    const c = create();
+    if (c && c.state !== 'running') {
+      try { Promise.resolve(c.resume()).catch(() => {}); } catch { /* ignore */ }
+    }
+    return c;
   }
 
   function env(g, t, dur, peak = 1) {
@@ -68,17 +74,20 @@ export function createSound(settings) {
   function play(name) {
     if (!settings.sound || !SOUNDS[name]) return;
     played.push(name);
-    if (!ensure()) return;
-    if (ctx.state === 'suspended') return; // no gesture yet: stay silent rather than queue
+    if (!running()) return; // not unlocked yet: stay silent rather than queue
     try { SOUNDS[name](); } catch { /* audio failure must never break drawing */ }
   }
 
   function attach() {
-    const once = () => {
+    // iPad: pointerdown is not a user activation for audio, click/touchend/keydown are. Keep trying
+    // on every gesture until the context really is 'running' (cannot be verified headless).
+    const EVENTS = ['pointerdown', 'click', 'touchend', 'keydown'];
+    const handler = () => {
       unlock();
-      for (const t of ['pointerdown', 'touchend', 'keydown']) document.removeEventListener(t, once, true);
+      if (running()) { for (const t of EVENTS) document.removeEventListener(t, handler, true); return; }
+      if (ctx) ctx.onstatechange = () => { if (running()) for (const t of EVENTS) document.removeEventListener(t, handler, true); };
     };
-    for (const t of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(t, once, true);
+    for (const t of EVENTS) document.addEventListener(t, handler, true);
     document.addEventListener('ps-action', (e) => {
       const a = e.detail;
       if (typeof a !== 'string') return;

@@ -6,7 +6,7 @@ import { openStore } from './core/storage.js';
 import { CanvasView } from './ui/canvas-view.js';
 import { attachInput, commitPending } from './ui/input.js';
 import { TH } from './ui/strings-th.js';
-import { toast, showBanner, hideBanner, pixelDissolve, installPressFeedback } from './ui/feedback.js';
+import { toast, showBanner, hideBanner, pixelDissolve, installPressFeedback, openModal } from './ui/feedback.js';
 import { mountToolbar } from './ui/toolbar.js';
 import { mountPalette } from './ui/palette-panel.js';
 import { mountLayers } from './ui/layers-panel.js';
@@ -140,7 +140,7 @@ mountTopbar(document.getElementById('topbar'), chrome);
 mountLayers(drawerEl, chrome);
 // registered after the layers panel so the drawer has re-rendered before we measure it
 document.addEventListener('ps-action', (e) => {
-  if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer') relayout();
+  if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer' || e.detail === 'banner') relayout();
 });
 
 let pal = { colors: ['#000000', '#ffffff'], ramps: [] };
@@ -165,7 +165,7 @@ const autosave = createAutosave({
     saveProject: (d, t) => store.saveProject(d, t),
     requestPersist: () => store.requestPersist(),
   },
-  getDoc: () => (store && session.active ? session.doc : null),
+  getDoc: () => (store ? session.doc : null),
   makeThumb: makeThumbDataUrl,
   beforeFlush: () => { if (session.active) commitPending(getCtx); },
   onError: () => { saveBannerShown = true; showBanner(TH.banner.noStorage); },
@@ -185,19 +185,43 @@ const home = mountHome(homeEl, {
   onCreate: (opts) => newProject(opts),
 });
 
-// Fold a floating selection in, drop the selection, save everything. Safe to call when already home.
+// Ask whether to leave when the last save failed. Resolves true = leave anyway.
+function confirmLeave() {
+  return new Promise((resolve) => {
+    let decided = false;
+    const decide = (v) => { decided = true; resolve(v); };
+    openModal({
+      title: TH.leave.title,
+      body: TH.leave.body,
+      actions: [
+        { label: TH.leave.go, kind: 'danger', onClick: () => decide(true) },
+        { label: TH.leave.stay, kind: 'plain', onClick: () => decide(false) },
+      ],
+      onClose: () => { if (!decided) resolve(false); }, // Escape = stay
+    });
+  });
+}
+
+// Fold a floating selection in, drop the selection, save everything. Resolves false when the save
+// failed and the user chose to stay (the doc is kept and the editor stays active).
 async function leaveEditor() {
-  if (!session.active) return;
+  if (!session.active) return true;
   commitPending(getCtx);
   selectionApi.clearSelection(getCtx());
-  await autosave.flush();
-  session.active = false;
+  session.active = false; // no more input/autosave events while flushing, so reset() cannot drop a stroke
+  const ok = await autosave.flush();
+  if (!ok && !(await confirmLeave())) {
+    session.active = true;
+    autosave.schedule(); // retry later
+    return false;
+  }
   autosave.reset();
+  return true;
 }
 
 let busy = false;
 async function openDoc(doc, { fresh = false } = {}) {
-  await leaveEditor();
+  if (!(await leaveEditor())) return;
   session.history = makeHistory(); // fresh History per project, guard installed in makeHistory
   session.doc = doc;
   session.active = true;
@@ -237,7 +261,7 @@ async function goHome() {
   busy = true;
   try {
     menu.close();
-    await leaveEditor();
+    if (!(await leaveEditor())) return;
     await home.refresh(); // list is current before Home appears (no stale flash)
     setScreen('home');
   } finally { busy = false; }

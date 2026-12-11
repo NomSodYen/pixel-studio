@@ -41,8 +41,13 @@ export function showBanner(text) {
   }
   bannerEl.textContent = text;
   bannerEl.hidden = false;
+  document.dispatchEvent(new CustomEvent('ps-action', { detail: 'banner' }));
 }
-export function hideBanner() { if (bannerEl) bannerEl.hidden = true; }
+export function hideBanner() {
+  if (!bannerEl || bannerEl.hidden) return;
+  bannerEl.hidden = true;
+  document.dispatchEvent(new CustomEvent('ps-action', { detail: 'banner' }));
+}
 export const bannerVisible = () => !!bannerEl && !bannerEl.hidden;
 
 // ---------- modal ----------

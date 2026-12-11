@@ -73,6 +73,12 @@ export const TH = {
   modal: {
     cancel: 'ยกเลิก',
   },
+  leave: {
+    title: 'ยังบันทึกไม่ได้ — ออกเลยไหม?',
+    body: 'งานที่ยังไม่บันทึกจะหายไป',
+    stay: 'อยู่ต่อ',
+    go: 'ออกเลย',
+  },
   home: {
     title: 'Pixel Studio',
     newProject: 'งานใหม่',

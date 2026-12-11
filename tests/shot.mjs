@@ -726,6 +726,14 @@ async function noStorage(label, launcher, contextOpts, tag) {
   check('storage failure: drawing still works', (await layerPixels(page)).n > 5);
   await page.waitForTimeout(600);
   check('storage failure: banner stays', await page.locator('#banner').isVisible());
+  const rects = await page.evaluate(() => {
+    const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+    const v = window.__ps.view.view, d = window.__ps.doc, ws = document.getElementById('workspace').getBoundingClientRect();
+    return { banner: r(document.getElementById('banner')), ws: r(document.getElementById('workspace')),
+      doc: { l: ws.left + v.panX, t: ws.top + v.panY, r: ws.left + v.panX + d.w * v.zoom, b: ws.top + v.panY + d.h * v.zoom } };
+  });
+  const hit = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+  check(`banner does not intersect the workspace/canvas (${tag})`, !hit(rects.banner, rects.ws) && !hit(rects.banner, rects.doc), JSON.stringify(rects));
   await page.locator('#btn-home').click();
   check('storage failure: home button warns instead of losing the work', (await page.locator('.toast').count()) === 1 && (await page.evaluate(() => document.body.dataset.screen)) === 'editor');
   await page.evaluate(() => document.querySelector('.toast')?.remove());
@@ -747,6 +755,24 @@ async function noStorage(label, launcher, contextOpts, tag) {
   await penStroke(p2, [[3, 3], [9, 9]]);
   await p2.waitForTimeout(700);
   check('quota error on a later save shows the banner', (await p2.locator('#banner').isVisible()) && (await p2.locator('#banner').textContent()) === BANNER);
+  // failed flush: Home must not drop the doc (finding 2)
+  await p2.evaluate(() => { window.__ps.store.saveProject = async () => { const e = new Error('full'); e.kind = 'quota'; throw e; }; });
+  const keep = await layerPixels(p2);
+  await p2.locator('#btn-home').click();
+  await p2.waitForSelector('.modal');
+  check('failed save + Home: leave-confirm modal appears', (await p2.locator('.modal-title').textContent()) === 'ยังบันทึกไม่ได้ — ออกเลยไหม?' && (await p2.locator('.modal-body').textContent()) === 'งานที่ยังไม่บันทึกจะหายไป' && (await p2.locator('.modal-actions .mbtn').allTextContents()).join('|') === 'ออกเลย|อยู่ต่อ');
+  check('อยู่ต่อ is the default focus', (await p2.evaluate(() => document.activeElement.textContent)) === 'อยู่ต่อ');
+  await p2.locator('.mbtn.plain').click();
+  await p2.waitForTimeout(100);
+  const kept = await layerPixels(p2);
+  check('อยู่ต่อ keeps the editor and the doc', (await p2.evaluate(() => document.body.dataset.screen)) === 'editor' && kept.sum === keep.sum && kept.n === keep.n && kept.n > 0);
+  await penStroke(p2, [[2, 12], [12, 12]]);
+  check('drawing still works after อยู่ต่อ', (await layerPixels(p2)).n > kept.n);
+  await p2.locator('#btn-home').click();
+  await p2.waitForSelector('.modal');
+  await p2.locator('.mbtn.danger').click();
+  await p2.waitForFunction(() => document.body.dataset.screen === 'home');
+  check('ออกเลย leaves for Home', true);
   await b2.close();
 }
 
@@ -758,6 +784,7 @@ try {
   await sevenC('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
   await noStorage('chromium', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
   await noStorage('webkit', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
+  await noStorage('webkit portrait', webkit, { ...devices['iPad Pro 11'] }, 'webkit-portrait');
 } catch (e) {
   console.error(e);
   failures++;
