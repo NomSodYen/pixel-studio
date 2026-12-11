@@ -17,6 +17,7 @@ import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
 import { createSound } from './ui/sound.js';
+import { viewScale } from './core/files.js';
 import { exportPng, backupEntries, restoreFromText, pickRestoreFile, RESTORE_MAX_BYTES } from './ui/files.js';
 import { shouldRegisterSW } from './core/pwa.js';
 
@@ -230,6 +231,7 @@ function exportDialog() {
   commitPending(getCtx);
   const F = TH.files;
   const doc = session.doc;
+  const big = viewScale(doc.w, doc.h);
   const run = async (scale) => {
     try {
       const how = await exportPng(doc, scale);
@@ -241,11 +243,11 @@ function exportDialog() {
   };
   openModal({
     title: F.exportTitle,
-    body: F.exportBody(doc.w, doc.h),
+    body: F.exportBody(doc.w, doc.h, big),
     actions: [
       { label: TH.modal.cancel, kind: 'plain' },
       { label: F.export1x, kind: 'plain', onClick: () => { run(1); } },
-      { label: F.export8x, kind: 'primary', onClick: () => { run(8); } },
+      { label: F.exportBig(big), kind: 'primary', onClick: () => { run(big); } },
     ],
   });
 }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { safeFileName, exportFileName, backupFileName, backupDue, scaleNearest, planRestore } from '../../js/core/files.js';
+import { safeFileName, exportFileName, backupFileName, backupDue, scaleNearest, planRestore, viewScale } from '../../js/core/files.js';
 import { shouldRegisterSW } from '../../js/core/pwa.js';
 import { PixelImage, rgba } from '../../js/core/image.js';
 import { BUILD } from '../../js/version.js';
@@ -24,6 +24,17 @@ test('export / backup file names', () => {
   assert.equal(exportFileName('ลังไม้', 32, 16), 'ลังไม้_32x16.png');
   assert.equal(exportFileName('a/b', 32, 16, 8), 'ab_32x16_8x.png');
   assert.equal(backupFileName(new Date(2026, 11, 5)), 'pixel-studio-backup-20261205.pxsb');
+});
+
+test('viewScale: longest side about 2048 px, never below 8x', () => {
+  assert.equal(viewScale(32, 32), 64);
+  assert.equal(viewScale(16, 16), 128);
+  assert.equal(viewScale(64, 32), 32);
+  assert.equal(viewScale(128, 128), 16);
+  assert.equal(viewScale(200, 120), 10);
+  assert.equal(viewScale(256, 256), 8);
+  assert.equal(viewScale(4, 3), 512);
+  assert.equal(viewScale(300, 10), 8);
 });
 
 test('backupDue: only with projects; missing or older than 3 days', () => {

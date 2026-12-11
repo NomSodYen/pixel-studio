@@ -105,11 +105,13 @@ async function fileChecks() {
   await shot(page, '8-menu-chromium.png');
   await page.locator('#menu-export').click();
   await page.waitForSelector('.modal');
-  check('export dialog offers 1x and 8x', (await page.locator('.modal-actions .mbtn').allTextContents()).join('|') === 'ยกเลิก|ขนาดจริง 1×|ขยาย 8×');
+  check('export dialog offers 1x and the 2048-px view size (4x3 doc -> 512x)', (await page.locator('.modal-actions .mbtn').allTextContents()).join('|') === 'ยกเลิก|ขนาดจริง 1×|ขยาย 512×');
+  check('export dialog explains 1x looks soft in Photos', (await page.locator('.modal-body').textContent()).includes('2048×1536'));
   await shot(page, '8-export-dialog-chromium.png');
   const big = await download(page, () => page.locator('.mbtn.primary').click());
-  check('8x file name strips / and keeps Thai', big.name === 'ลังไม้ทดสอบ_4x3_8x.png', big.name);
-  const decode = (file) => page.evaluate(async (b64) => {
+  check('big file name strips / and keeps Thai', big.name === 'ลังไม้ทดสอบ_4x3_512x.png', big.name);
+  const K = 512;
+  const decode = (file) => page.evaluate(async ([b64, k]) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
     const cv = new OffscreenCanvas(bmp.width, bmp.height);
@@ -117,15 +119,15 @@ async function fileChecks() {
     g.drawImage(bmp, 0, 0);
     const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
     const at = (x, y) => Array.from(d.slice((y * bmp.width + x) * 4, (y * bmp.width + x) * 4 + 4));
-    return { w: bmp.width, h: bmp.height, at: null, samples: { a: at(8, 8), b: at(15, 15), c: at(7, 8), d: at(16, 8), e: at(8, 16), f: at(0, 0), g: at(24, 16), h: at(31, 23) } };
-  }, fs.readFileSync(file).toString('base64'));
+    return { w: bmp.width, h: bmp.height, at: null, samples: { a: at(k, k), b: at(2 * k - 1, 2 * k - 1), c: at(k - 1, k), d: at(2 * k, k), e: at(k, 2 * k), f: at(0, 0), g: at(3 * k, 2 * k), h: at(4 * k - 1, 3 * k - 1) } };
+  }, [fs.readFileSync(file).toString('base64'), K]);
   const d8 = await decode(big.file);
   const s = d8.samples;
   const eq = (a, b) => a.join() === b.join();
-  check('8x PNG is 32x24', d8.w === 32 && d8.h === 24);
-  check('8x: first red block corner (8,8) and (15,15) are exactly 255,0,0,255', eq(s.a, [255, 0, 0, 255]) && eq(s.b, [255, 0, 0, 255]), JSON.stringify([s.a, s.b]));
-  check('8x: block edges are sharp ((7,8),(16,8),(8,16) transparent)', s.c[3] === 0 && s.d[3] === 0 && s.e[3] === 0, JSON.stringify([s.c, s.d, s.e]));
-  check('8x: untouched corner is transparent; half-alpha block is uniform', s.f[3] === 0 && eq(s.g, s.h) && s.g[3] === 128 && s.g[1] >= 253, JSON.stringify([s.g, s.h]));
+  check('big PNG is 2048x1536', d8.w === 2048 && d8.h === 1536, `${d8.w}x${d8.h}`);
+  check('big: first red block corners are exactly 255,0,0,255', eq(s.a, [255, 0, 0, 255]) && eq(s.b, [255, 0, 0, 255]), JSON.stringify([s.a, s.b]));
+  check('big: block edges are sharp (neighbours transparent)', s.c[3] === 0 && s.d[3] === 0 && s.e[3] === 0, JSON.stringify([s.c, s.d, s.e]));
+  check('big: untouched corner is transparent; half-alpha block is uniform', s.f[3] === 0 && eq(s.g, s.h) && s.g[3] === 128 && s.g[1] >= 253, JSON.stringify([s.g, s.h]));
   // raw PNG bytes: alpha 37 must survive untouched (a canvas round trip would alter the colour)
   const rawPx = (file, x, y) => {
     const png = fs.readFileSync(file);
@@ -140,7 +142,7 @@ async function fileChecks() {
     const i = y * (1 + w * 4) + 1 + x * 4;
     return [...raw.subarray(i, i + 4)];
   };
-  check('8x export: alpha-37 pixel is byte-exact (200,100,50,37) across its whole block', eq(rawPx(big.file, 0, 16), [200, 100, 50, 37]) && eq(rawPx(big.file, 7, 23), [200, 100, 50, 37]), JSON.stringify(rawPx(big.file, 3, 18)));
+  check('big export: alpha-37 pixel is byte-exact (200,100,50,37) across its whole block', eq(rawPx(big.file, 0, 2 * K), [200, 100, 50, 37]) && eq(rawPx(big.file, K - 1, 3 * K - 1), [200, 100, 50, 37]), JSON.stringify(rawPx(big.file, 3, 2 * K + 2)));
   await page.locator('#btn-menu').click();
   await page.locator('#menu-export').click();
   await page.waitForSelector('.modal');

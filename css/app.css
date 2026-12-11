@@ -287,7 +287,7 @@ body:not([data-screen="home"]) > #home { display: none; }
 #overlay { z-index: 70; background: rgba(18, 21, 14, 0.74); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 .modal { width: min(440px, 100%); max-height: 100%; overflow-y: auto; box-sizing: border-box; background: var(--cloth); padding: 20px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); }
 .modal-title { font-family: "Departure", monospace; font-weight: normal; font-size: 22px; line-height: 1.35; margin: 0 0 14px; overflow-wrap: anywhere; color: var(--chalk); }
-.modal-body p { margin: 0; font-size: 15px; line-height: 1.5; }
+.modal-body p { margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-line; }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
 .mbtn { min-width: 96px; height: 48px; padding: 0 18px; }
 .field { display: block; width: 100%; height: 48px; box-sizing: border-box; padding: 0 10px; background: var(--cloth-lo); color: var(--chalk); border: 0; border-radius: 0; font-size: 15px; box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 var(--cloth-hi); -webkit-user-select: text; user-select: text; }

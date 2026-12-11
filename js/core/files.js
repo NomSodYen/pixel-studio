@@ -27,6 +27,13 @@ export function backupDue({ hasProjects, lastBackupAt, now = Date.now() }) {
   return now - lastBackupAt > BACKUP_EVERY_MS;
 }
 
+// Scale for the big "to look at" export: the longest side reaches about 2048 px (never below 8x),
+// so Photos shrinks it to fit the screen instead of enlarging (and smoothing) a small image.
+export const VIEW_EXPORT_PX = 2048;
+export function viewScale(w, h) {
+  return Math.max(8, Math.floor(VIEW_EXPORT_PX / Math.max(w, h, 1)));
+}
+
 // Exact integer upscale: every source pixel becomes a k x k block (no filtering).
 export function scaleNearest(img, k) {
   if (!Number.isInteger(k) || k < 1) throw new RangeError('scale must be a positive integer');
