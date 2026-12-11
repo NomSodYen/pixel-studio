@@ -54,22 +54,39 @@ function moveHue(from, to, amount) {
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
+// Mix toward white (ceil) or black (floor) so a step always moves at least 1 level when possible.
+function mixToward(c, target, t) {
+  const [r, g, b, a] = unpack(c);
+  const round = target === 255 ? Math.ceil : Math.floor;
+  const m = (x) => round(x + (target - x) * t);
+  return rgba(m(r), m(g), m(b), a);
+}
+
 export function makeRamp(c, steps = 5) {
   const [r, g, b, a] = unpack(c);
   const [h, s, v] = rgbToHsv(r, g, b);
   const mid = Math.floor(steps / 2);
-  const ramp = [];
-  for (let i = 0; i < steps; i++) {
-    const d = i - mid;
-    if (d === 0) { ramp.push(c); continue; }
+  const grey = s < 0.08; // pure value ramp: no hue shift, no saturation change
+  const ramp = new Array(steps);
+  ramp[mid] = c;
+  for (let i = mid - 1; i >= 0; i--) ramp[i] = step(i - mid, ramp[i + 1]);
+  for (let i = mid + 1; i < steps; i++) ramp[i] = step(i - mid, ramp[i - 1]);
+  return ramp;
+
+  function step(d, prev) {
     const n = Math.abs(d);
     const nv = clamp(v + d * 0.13, 0.06, 0.98);
-    const ns = d < 0 ? clamp(s + 0.06 * n, 0, 1) : clamp(s - 0.08 * n, 0, 1);
-    const nh = d < 0 ? moveHue(h, 240, 8 * n) : moveHue(h, 60, 6 * n);
+    let ns = s, nh = h;
+    if (!grey) {
+      ns = d < 0 ? clamp(s + 0.06 * n, 0, 1) : clamp(s - 0.08 * n, 0, 1);
+      nh = d < 0 ? moveHue(h, 240, 8 * n) : moveHue(h, 60, 6 * n);
+    }
     const [nr, ng, nb] = hsvToRgb(nh, ns, nv);
-    ramp.push(rgba(nr, ng, nb, a));
+    const cand = rgba(nr, ng, nb, a);
+    const ok = d < 0 ? luminance(cand) < luminance(prev) : luminance(cand) > luminance(prev);
+    // Clamped extremes: keep the ramp ordered by mixing the previous step toward black/white.
+    return ok ? cand : mixToward(prev, d < 0 ? 0 : 255, 0.25);
   }
-  return ramp;
 }
 
 function validatePalette(p) {

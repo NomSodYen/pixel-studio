@@ -58,3 +58,34 @@ test('loadGamePalette validates and fetches relative url', async () => {
   await assert.rejects(loadGamePalette(async () => ({ ok: true, json: async () => ({ colors: ['nope'] }) })), /palette/i);
   await assert.rejects(loadGamePalette(async () => ({ ok: true, json: async () => ({}) })), /palette/i);
 });
+
+test('makeRamp is luminance-monotonic over a 6x6x6 RGB grid', () => {
+  const vals = [0, 51, 102, 153, 204, 255];
+  const bad = [];
+  for (const r of vals) for (const g of vals) for (const b of vals) {
+    const c = rgba(r, g, b);
+    const ramp = makeRamp(c);
+    const L = ramp.map(luminance);
+    const lum = luminance(c);
+    const strict = lum > 0.02 && lum < 0.9;
+    const ok = ramp[2] === c && L.every((x, i) => i === 0 || (strict ? x > L[i - 1] : x >= L[i - 1]));
+    if (!ok) bad.push(colorToHex(c));
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('makeRamp of a grey stays grey', () => {
+  for (const c of makeRamp(hexToColor('#808080'))) {
+    const [r, g, b] = unpack(c);
+    assert.ok(r === g && g === b, colorToHex(c));
+  }
+});
+
+test('makeRamp shadow hue near 0 moves toward 240 along the short arc', () => {
+  const r = makeRamp(hexToColor('#ff0010'));
+  const h0 = hue(unpack(r[2]));
+  const h1 = hue(unpack(r[1]));
+  const h2 = hue(unpack(r[0]));
+  assert.ok(dist(h1, 240) < dist(h0, 240));
+  assert.ok(dist(h2, 240) < dist(h1, 240));
+});
