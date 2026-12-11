@@ -1,0 +1,84 @@
+/* Base + layout skeleton. Tokens from docs/ui-design-r1.md. 7b/7c add component styles. */
+:root {
+  --bunker: #20241b;
+  --cloth: #2c3125;
+  --cloth-hi: #485038;
+  --cloth-lo: #12150e;
+  --chalk: #ebe6cc;
+  --dust: #9c9a7f;
+  --lantern: #f2b33d;
+  --rune: #52d6c4;
+  --ember: #d9553a;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+html, body { height: 100%; margin: 0; overflow: hidden; background: #20241b; }
+
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  color: var(--chalk);
+  font-family: "Thonburi", "Leelawadee UI", "Noto Sans Thai", sans-serif;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr) 84px;
+  grid-template-areas: "top top" "tool work" "bottom bottom";
+  box-sizing: border-box;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+}
+
+#topbar { grid-area: top; background: var(--bunker); }
+#toolbar { grid-area: tool; background: var(--bunker); }
+#bottombar { grid-area: bottom; background: var(--bunker); }
+
+#workspace {
+  grid-area: work;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  background: #5a5a5a;
+}
+
+#canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+/* Layers drawer: 280px on the right in landscape, bottom sheet in portrait (7b fills it). */
+#drawer {
+  position: fixed;
+  top: calc(56px + var(--safe-t));
+  right: 0;
+  bottom: calc(84px + var(--safe-b));
+  width: 280px;
+  background: var(--cloth);
+  box-shadow: -4px 0 0 var(--cloth-lo);
+  transform: translateX(100%);
+  visibility: hidden;
+}
+#drawer.open { transform: none; visibility: visible; }
+
+@media (orientation: portrait) {
+  #drawer {
+    top: auto;
+    left: 72px;
+    width: auto;
+    height: 50%;
+    bottom: calc(84px + var(--safe-b));
+    box-shadow: 0 -4px 0 var(--cloth-lo);
+    transform: translateY(100%);
+  }
+}
+
+#home, #overlay { position: fixed; inset: 0; }
+#home[hidden], #overlay[hidden] { display: none; }
