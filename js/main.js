@@ -5,9 +5,15 @@ import { TOOLS, selectionApi } from './core/tools.js';
 import { CanvasView } from './ui/canvas-view.js';
 import { attachInput, commitPending } from './ui/input.js';
 import { TH } from './ui/strings-th.js';
+import { toast } from './ui/feedback.js';
+import { mountToolbar } from './ui/toolbar.js';
+import { mountPalette } from './ui/palette-panel.js';
+import { mountLayers } from './ui/layers-panel.js';
+import { mountTopbar } from './ui/topbar.js';
+import { mountMenu, loadSettings } from './ui/menu.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
-const settings = { fingerDraw: false, stabilizer: 2 };
+const settings = loadSettings();
 
 const doc = createDoc({ w: 32, h: 32, name: TH.newDocName });
 const history = new History();
@@ -15,6 +21,19 @@ const view = new CanvasView(document.getElementById('canvas'), document.getEleme
 view.setDoc(doc);
 
 const emit = (name) => document.dispatchEvent(new CustomEvent('ps-action', { detail: name }));
+
+function applySettings() {
+  view.showGrid = !!settings.pixelGrid;
+  view.tileGrid = settings.tileGrid || 0;
+  view.redraw();
+}
+applySettings();
+
+// Any history change (stroke, undo, layer op) repaints the canvas and refreshes the chrome.
+history.onChange = () => {
+  view.markDirty();
+  emit('history');
+};
 
 // Tools get a fresh context each call so they always see the current color/mirror/doc.
 const getCtx = () => ({
@@ -52,7 +71,7 @@ function setMirror(on) {
   emit('mirror');
 }
 
-attachInput({
+const input = attachInput({
   workspaceEl: document.getElementById('workspace'),
   view,
   getCtx,
@@ -62,16 +81,44 @@ attachInput({
   onAction(name) {
     if (name.startsWith('tool:')) setTool(name.slice(5));
     else if (name === 'mirror') setMirror(!state.mirror);
-    else emit(name); // setTool/setMirror already emit their own event
+    else {
+      if (name === 'blocked:locked') toast(TH.blocked.locked, 'warn');
+      else if (name === 'blocked:hidden') toast(TH.blocked.hidden, 'warn');
+      emit(name); // setTool/setMirror already emit their own event
+    }
   },
 });
 
+const drawerEl = document.getElementById('drawer');
+const layersOpen = () => drawerEl.classList.contains('open');
+const menu = mountMenu({ settings, applySettings, help: () => { toast(TH.menu.helpSoon); emit('help'); } });
+const chrome = {
+  doc, history, view, state, settings,
+  setTool, setColor, setMirror,
+  commitPending: () => commitPending(getCtx),
+  emitAction: emit,
+  undo: () => input.undoRedo('undo'),
+  redo: () => input.undoRedo('redo'),
+  goHome: () => toast(TH.top.homeSoon),
+  toggleLayers() {
+    drawerEl.classList.toggle('open');
+    emit('layers-toggle');
+  },
+  layersOpen,
+  toggleMenu: (anchor) => menu.toggle(anchor),
+};
+mountToolbar(document.getElementById('toolbar'), chrome);
+mountTopbar(document.getElementById('topbar'), chrome);
+mountLayers(drawerEl, chrome);
+
+let pal = { colors: ['#000000', '#ffffff'], ramps: [] };
 try {
-  const pal = await loadGamePalette();
+  pal = await loadGamePalette();
   state.color = hexToColor(pal.colors[0]);
 } catch (err) {
   console.error('palette load failed', err);
 }
+mountPalette(document.getElementById('bottombar'), chrome, pal);
 
 if (new URLSearchParams(location.search).get('test') === '1') {
   window.__actions = [];

@@ -211,5 +211,5 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
   window.addEventListener('keyup', (e) => { if (e.key === ' ') gm.spaceHeld = false; });
   window.addEventListener('blur', () => { gm.spaceHeld = false; });
 
-  return { gm, syncView };
+  return { gm, syncView, undoRedo };
 }

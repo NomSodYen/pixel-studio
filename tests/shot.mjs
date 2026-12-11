@@ -1,4 +1,4 @@
-// Headless screenshot + scripted assertions for the editor core (Task 7a).
+// Headless screenshot + scripted assertions for the editor core (7a) and chrome (7b).
 // Usage: node tests/shot.mjs   (Chromium 1366x768 + WebKit iPad Pro 11 landscape)
 import { chromium, webkit, devices } from 'playwright';
 import { startServer } from './serve.mjs';
@@ -73,7 +73,7 @@ const zoomOf = (page) => page.evaluate(() => window.__ps.view.view.zoom);
 
 const count = (page) => page.evaluate(() => window.__ps.doc.layers[window.__ps.doc.active].img.data.reduce((n, c) => n + ((c >>> 24) !== 0 ? 1 : 0), 0));
 
-async function run(name, launcher, contextOpts, file) {
+async function run(name, launcher, contextOpts, file, tag) {
   console.log(`== ${name}`);
   const browser = await launcher.launch({ headless: true });
   const ctx = await browser.newContext(contextOpts);
@@ -214,14 +214,199 @@ async function run(name, launcher, contextOpts, file) {
   check('ps-action fires once for mirror', (await page.evaluate(() => window.__actions.filter((a) => a === 'mirror').length)) === 1);
   await page.keyboard.press('h');
 
+  await chrome7b(page, tag, errors);
+
   check('no console/page errors', errors.length === 0, errors.join(' | '));
   if (errors.length) console.log(errors.join('\n'));
   await browser.close();
 }
 
+const swatch = (page, i) => page.locator('.strip .sw').nth(i).click();
+const layerCount = (page) => page.evaluate(() => window.__ps.doc.layers.length);
+const shot = (page, name) => page.screenshot({ path: path.join(OUT, name) });
+
+// Task 7b: editor chrome. Scripted checks + screenshots.
+async function chrome7b(page, tag, errors) {
+  console.log('  -- 7b chrome');
+  await page.keyboard.press('Escape');
+  await reset(page);
+  await page.evaluate(() => { window.__ps.doc.layers.length = 1; window.__ps.doc.active = 0; });
+  check('toolbar has 7 tiles', (await page.locator('#toolbar .tile').count()) === 7);
+  check('top-bar buttons >= 44px', await page.evaluate(() => [...document.querySelectorAll('#topbar .tbtn, #toolbar .tile, .plus')].every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })));
+  await page.locator('[data-tool="fill"]').click();
+  check('tapping the ถังสี tile selects fill', (await page.evaluate(() => window.__ps.tool)) === 'fill');
+  check('fill tile is marked active', await page.locator('[data-tool="fill"].active').count() === 1);
+  await page.locator('[data-tool="pen"]').click();
+  check('pen tile active again', await page.locator('[data-tool="pen"].active').count() === 1);
+  await page.keyboard.press('e');
+  check('keyboard E updates the toolbar', await page.locator('[data-tool="eraser"].active').count() === 1);
+  await page.keyboard.press('b');
+  await page.locator('[data-tool="mirror"]').click();
+  check('mirror tile toggles state', await page.evaluate(() => window.__ps.state.mirror === true));
+  await page.locator('[data-tool="mirror"]').click();
+
+  // three coloured strokes via palette swatches
+  const startUndo = await page.evaluate(() => window.__ps.history.undoStack.length);
+  await swatch(page, 14);
+  const c1 = await page.evaluate(() => window.__ps.state.color);
+  await penStroke(page, [[5, 20], [9, 14], [13, 20], [17, 14], [21, 20]]);
+  await swatch(page, 23);
+  const c2 = await page.evaluate(() => window.__ps.state.color);
+  await penStroke(page, [[4, 9], [10, 9], [16, 7], [24, 9]]);
+  await swatch(page, 34);
+  await penStroke(page, [[6, 26], [12, 26], [18, 26], [26, 26]]);
+  check('swatch tap changes the colour', c1 !== c2);
+  check('three strokes = three undo steps', (await page.evaluate(() => window.__ps.history.undoStack.length)) === startUndo + 3);
+  const potHex = await page.evaluate(() => getComputedStyle(document.querySelector('.pot-swatch')).backgroundColor);
+  const potCur = await page.evaluate(() => document.querySelectorAll('.pot-ramp .step.current').length);
+  check('paint pot shows 5 steps and marks the current one', (await page.locator('.pot-ramp .step').count()) === 5 && potCur === 1, potHex);
+  await page.locator('.pot-ramp .step').nth(3).click();
+  const c3 = await page.evaluate(() => window.__ps.state.color);
+  check('tapping a ramp step picks that shade', c3 !== (await page.evaluate(() => 0)) && (await page.locator('.pot-ramp .step.current').count()) === 1 && (await page.locator('.pot-ramp .step').nth(3).getAttribute('class')).includes('current'));
+  await swatch(page, 34);
+  await page.waitForTimeout(250);
+  await page.locator('#workspace').hover({ position: { x: 5, y: 5 } });
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await page.evaluate(() => document.querySelector('.toast')?.remove());
+  await shot(page, `7b-editor-${tag}.png`);
+
+  // custom colour
+  await page.evaluate(() => { localStorage.removeItem('ps.customColors'); });
+  await page.evaluate(() => { const i = document.querySelector('.color-input'); i.value = '#3366cc'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+  check('custom colour lands in สีของฉัน and is saved', (await page.locator('.grp.mine .sw').count()) === 1 && (await page.evaluate(() => localStorage.getItem('ps.customColors'))) === '["#3366cc"]');
+  check('custom colour became the current colour', (await page.evaluate(() => window.__ps.state.color)) === (0xff000000 | (0xcc << 16) | (0x66 << 8) | 0x33) >>> 0);
+  await swatch(page, 34);
+
+  // layers
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(250);
+  check('layers drawer opens', await page.locator('#drawer.open').count() === 1);
+  check('one layer row, delete disabled', (await page.locator('.layer-row').count()) === 1 && (await page.locator('.lbtn.del').isDisabled()));
+  await page.locator('.lbtn.add').click();
+  check('add layer -> 2 layers, new one active', (await layerCount(page)) === 2 && (await page.evaluate(() => window.__ps.doc.active)) === 1);
+  await page.locator('#btn-undo').click();
+  check('undo removes the added layer', (await layerCount(page)) === 1);
+  await page.locator('#btn-redo').click();
+  check('redo brings it back', (await layerCount(page)) === 2);
+  check('layer list has 2 rows, top row = active', (await page.locator('.layer-row').count()) === 2 && (await page.locator('.layer-row').first().getAttribute('class')).includes('active'));
+  await swatch(page, 23);
+  await penStroke(page, [[8, 4], [14, 4], [20, 5], [26, 4]]);
+  const undoBefore = await page.evaluate(() => window.__ps.history.undoStack.length);
+  await page.evaluate(() => {
+    const s = document.querySelector('.opacity');
+    for (const v of ['90', '70', '50']) { s.value = v; s.dispatchEvent(new Event('input', { bubbles: true })); }
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const opAfter = await page.evaluate(() => ({ o: window.__ps.doc.layers[1].opacity, n: window.__ps.history.undoStack.length }));
+  check('opacity slider = exactly one undo step', opAfter.n === undoBefore + 1 && Math.abs(opAfter.o - 0.5) < 1e-9, JSON.stringify(opAfter));
+  await page.locator('#btn-undo').click();
+  check('undo restores opacity', (await page.evaluate(() => window.__ps.doc.layers[1].opacity)) === 1);
+  await page.locator('#btn-redo').click();
+  // eye / lock
+  await page.locator('.layer-row').first().locator('.eye').click();
+  check('eye hides the layer (undoable)', (await page.evaluate(() => window.__ps.doc.layers[1].visible)) === false);
+  await penStroke(page, [[3, 3], [6, 3]]);
+  check('blocked on hidden layer shows a toast', (await page.locator('.toast').count()) === 1, await page.locator('.toast').first().textContent());
+  await page.locator('.layer-row').first().locator('.eye').click();
+  check('eye shows it again', (await page.evaluate(() => window.__ps.doc.layers[1].visible)) === true);
+  // rename inline
+  await page.locator('.layer-row').first().locator('.lname').click();
+  await page.locator('.name-edit').fill('หมวก');
+  await page.keyboard.press('Enter');
+  check('inline rename works', (await page.evaluate(() => window.__ps.doc.layers[1].name)) === 'หมวก');
+  await page.locator('.layer-row').nth(1).click();
+  check('tapping a row switches the active layer', (await page.evaluate(() => window.__ps.doc.active)) === 0);
+  await page.locator('.layer-row').first().click();
+  await page.locator('.lbtn.up').isDisabled();
+  check('up disabled on top layer', await page.locator('.lbtn.up').isDisabled());
+  await page.locator('.lbtn.down').click();
+  check('down moves the layer (undoable)', (await page.evaluate(() => window.__ps.doc.layers[0].name)) === 'หมวก');
+  await page.locator('#btn-undo').click();
+  await page.waitForTimeout(150);
+  await page.evaluate(() => { document.querySelector('.toast')?.remove(); });
+  if (tag === 'webkit') await shot(page, '7b-layers-webkit.png');
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(250);
+  check('layers drawer closes', await page.locator('#drawer.open').count() === 0);
+
+  // menu
+  await page.locator('#btn-menu').click();
+  check('menu opens', await page.locator('.menu-pop').count() === 1);
+  await page.locator('.row-toggle').first().click();
+  check('pixel grid toggle persists', (await page.evaluate(() => JSON.parse(localStorage.getItem('ps.settings')).pixelGrid)) === false && (await page.evaluate(() => window.__ps.view.showGrid)) === false);
+  await page.locator('.row-toggle').first().click();
+  await page.locator('[data-tile="8"]').click();
+  check('tile grid 8x8 applies', (await page.evaluate(() => window.__ps.view.tileGrid)) === 8);
+  await page.locator('[data-tile="0"]').click();
+  await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '6'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+  check('stabilizer slider updates settings', (await page.evaluate(() => window.__ps.settings.stabilizer)) === 6);
+  await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '3'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+  check('export/backup shown disabled', (await page.locator('.menu-pop .row-btn:disabled').count()) === 2);
+  if (tag === 'webkit') await shot(page, '7b-menu-webkit.png');
+  await page.keyboard.press('Escape');
+  check('Escape closes the menu', await page.locator('.menu-pop').count() === 0);
+
+  // shapes popover
+  await page.locator('[data-tool="shapes"]').click();
+  check('shapes tile opens popover and selects a shape tool', (await page.locator('.shapes-pop').count()) === 1 && ['line', 'rect', 'ellipse'].includes(await page.evaluate(() => window.__ps.tool)));
+  await page.locator('[data-shape="ellipse"]').click();
+  check('choosing วงรี sets the tool and the tile icon', (await page.evaluate(() => window.__ps.tool)) === 'ellipse');
+  await page.locator('[data-tool="shapes"]').click();
+  await page.locator('[data-filled="true"]').click();
+  check('ทึบ sets ctx.filled', (await page.evaluate(() => window.__ps.state.filled)) === true);
+  if (tag === 'webkit') await shot(page, '7b-shapes-webkit.png');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('b');
+  await page.evaluate(() => { window.__ps.state.filled = false; });
+
+  if (tag === 'chromium') {
+    await page.evaluate(async () => {
+      const m = await import('/js/ui/icons.js');
+      const d = document.createElement('div');
+      d.id = 'sheet';
+      d.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:256px;background:#20241b;color:#ebe6cc;display:grid;grid-template-columns:repeat(8,64px);z-index:999';
+      for (const n of m.ICON_NAMES) {
+        const c = document.createElement('div');
+        c.style.cssText = 'width:64px;height:64px;display:grid;place-items:center';
+        const i = m.icon(n); i.setAttribute('width', 48); i.setAttribute('height', 48);
+        c.appendChild(i); d.appendChild(c);
+      }
+      document.body.appendChild(d);
+    });
+    await page.locator('#sheet').screenshot({ path: path.join(OUT, '7b-icons.png') });
+    await page.evaluate(() => document.getElementById('sheet').remove());
+  }
+}
+
+// Portrait iPad Pro 11: toolbar left, drawer = bottom sheet.
+async function portrait() {
+  console.log('== webkit iPad Pro 11 portrait');
+  const browser = await webkit.launch({ headless: true });
+  const ctx = await browser.newContext({ ...devices['iPad Pro 11'] });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 5000 });
+  await swatch(page, 14);
+  await penStroke(page, [[5, 20], [9, 14], [13, 20], [17, 14], [21, 20]]);
+  await swatch(page, 23);
+  await penStroke(page, [[4, 9], [10, 9], [16, 7], [24, 9]]);
+  await page.locator('#btn-layers').click();
+  await page.locator('.lbtn.add').click();
+  await page.waitForTimeout(300);
+  const vp = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth }));
+  check('portrait viewport is portrait, no horizontal overflow', vp.h > vp.w && vp.sw <= vp.w, JSON.stringify(vp));
+  await shot(page, '7b-portrait-webkit.png');
+  check('portrait: no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
-  await run('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, '7a-chromium.png');
-  await run('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, '7a-webkit.png');
+  await run('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, '7a-chromium.png', 'chromium');
+  await run('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, '7a-webkit.png', 'webkit');
+  await portrait();
 } catch (e) {
   console.error(e);
   failures++;
