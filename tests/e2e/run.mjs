@@ -28,9 +28,10 @@ const BROWSERS = [
 ];
 
 // ---------- helpers ----------
-async function open(b, { storage = true, url = `${base}/?test=1` } = {}) {
+async function open(b, { storage = true, url = `${base}/?test=1`, init = null, opts = null } = {}) {
   const browser = await b.launcher.launch({ headless: true });
-  const ctx = await browser.newContext({ ...b.opts, acceptDownloads: true });
+  const ctx = await browser.newContext({ ...(opts || b.opts), acceptDownloads: true });
+  if (init) await ctx.addInitScript(init);
   await ctx.addInitScript((storage) => {
     try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ }
     if (!storage) IDBFactory.prototype.open = function () { throw new DOMException('blocked', 'SecurityError'); };
@@ -66,7 +67,7 @@ const line = (x0, x1, y) => Array.from({ length: x1 - x0 + 1 }, (_, i) => `${x0 
 const same = (a, b) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 const shot = (page, tag, name) => page.screenshot({ path: path.join(OUT, `${tag}-${name}.png`) });
 const settle = (page) => page.waitForTimeout(600); // autosave debounce is 400 ms
-const twoFingerTap = (page) => touch(page, [{ id: 21, path: [[-30, 0]] }, { id: 22, path: [[30, 0]] }]);
+const twoFingerTap = async (page) => { await page.waitForTimeout(350); return touch(page, [{ id: 21, path: [[-30, 0]] }, { id: 22, path: [[30, 0]] }]); }; // 350 ms: a tap right after pen activity is treated as palm
 
 async function download(page, trigger) {
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), trigger()]);
@@ -229,10 +230,257 @@ async function s7(b) {
   await browser.close();
 }
 
+
+// ---------- final review wave ----------
+const newEditor = async (page, name = 'x', w = 32, h = 32) => {
+  await page.evaluate(([w, h, name]) => window.__ps.newProject({ w, h, name }), [w, h, name]);
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+};
+const cap = (page, type, pointerType, id) => page.evaluate(([type, pointerType, id]) => {
+  document.getElementById('workspace').dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType, bubbles: true }));
+}, [type, pointerType, id]);
+const gmOf = (page) => page.evaluate(() => { const g = window.__ps.input.gm; return { pen: g.penId, touches: g.touches.size, ignored: g.ignored.size, mouse: !!g.mouse }; });
+
+async function s8(b) {
+  console.log(`-- 8 input robustness: lost ups, lost capture, tool switch mid-drag, dismiss tap (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await newEditor(page, 'robust');
+  const v0 = await viewOf(page);
+  // a palm id whose up is lost during a pen stroke must pan normally when it comes back
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 7, px: 4, py: 4 });
+  await fire(page, { type: 'pointerdown', pointerType: 'touch', id: 41, cx: 100, cy: 100 });
+  await fire(page, { type: 'pointerup', pointerType: 'pen', id: 7, px: 4, py: 4 });
+  await touch(page, [{ id: 41, path: [[0, 0], [40, 30], [80, 60]] }]);
+  const v1 = await viewOf(page);
+  check('lost touch up: the same id later pans the view', v1.panX !== v0.panX || v1.panY !== v0.panY);
+  // a finger whose pointerup never came, released by lostpointercapture, must not become a ghost finger
+  await pen(page, [[2, 2], [9, 2]]);
+  await fire(page, { type: 'pointerdown', pointerType: 'touch', id: 42, cx: 0, cy: 100 });
+  await cap(page, 'lostpointercapture', 'touch', 42);
+  check('lostpointercapture releases a tracked finger', (await gmOf(page)).touches === 0);
+  await twoFingerTap(page);
+  check('with no ghost finger a two-finger tap undoes (not redoes)', !(await painted(page)).includes('2,2') && (await painted(page)).length <= 1, JSON.stringify(await painted(page)));
+  // lost pen up: the next pen works
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 7, px: 3, py: 20 });
+  await pen(page, [[4, 25], [12, 25]], 8);
+  check('pen-down after a lost pen-up: the new stroke draws', same((await painted(page)).filter((p) => +p.split(',')[1] >= 20), line(4, 12, 25)), JSON.stringify(await painted(page)));
+  // lostpointercapture on a locked layer (no stroke object) still frees the pen
+  await page.evaluate(() => { window.__ps.doc.layers[0].locked = true; });
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 9, px: 5, py: 5 });
+  check('locked layer: machine tracks the pen', (await gmOf(page)).pen === 9);
+  await cap(page, 'lostpointercapture', 'pen', 9);
+  check('locked layer: lostpointercapture frees the pen', (await gmOf(page)).pen === null);
+  await page.evaluate(() => { window.__ps.doc.layers[0].locked = false; });
+  // tab comes back: the gesture machine is reset
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 10, px: 7, py: 7 });
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  check('visibilitychange -> visible resets the gesture machine', (await gmOf(page)).pen === null);
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+async function s9(b) {
+  console.log(`-- 9 tool switch / commit in the middle of a selection drag (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await newEditor(page, 'drag');
+  await page.evaluate(() => { window.__ps.state.filled = true; });
+  await page.keyboard.press('r');
+  await pen(page, [[4, 4], [7, 7]]); // a filled square
+  await page.keyboard.press('m');
+  await pen(page, [[3, 3], [8, 8]]); // select it
+  await fire(page, { type: 'pointerdown', pointerType: 'pen', id: 7, px: 5, py: 5 });
+  await fire(page, { type: 'pointermove', pointerType: 'pen', id: 7, px: 12, py: 12 });
+  await page.keyboard.press('b'); // tool switch while the pen is still down
+  check('tool switched to pen', (await page.evaluate(() => window.__ps.tool)) === 'pen');
+  await fire(page, { type: 'pointermove', pointerType: 'pen', id: 7, px: 14, py: 14 });
+  await fire(page, { type: 'pointerup', pointerType: 'pen', id: 7, px: 14, py: 14 });
+  check('no TypeError after the mid-drag switch', errors.length === 0, errors.join(' | '));
+  const before = (await painted(page)).length;
+  await pen(page, [[20, 20], [26, 20]]);
+  check('drawing still works afterwards', (await painted(page)).length === before + 7);
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+async function s10(b) {
+  console.log(`-- 10 the tap that closes a menu does not draw; keys are dead under a modal; palm tap after pen (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await newEditor(page, 'dismiss');
+  await page.locator('#btn-menu').click();
+  await page.locator('.menu-pop').waitFor();
+  await pen(page, [[4, 4], [10, 4]]);
+  check('menu closed by the outside tap', (await page.locator('.menu-pop').count()) === 0);
+  check('that tap drew nothing', (await painted(page)).length === 0);
+  await pen(page, [[4, 4], [10, 4]]);
+  check('the next stroke draws', same(await painted(page), line(4, 10, 4)));
+  // a two-finger tap right after the pen is a palm: no undo
+  await pen(page, [[4, 9], [10, 9]]);
+  await touch(page, [{ id: 21, path: [[-30, 0]] }, { id: 22, path: [[30, 0]] }]);
+  check('two-finger tap within 300 ms of the pen does not undo', (await painted(page)).length === 14);
+  // modal open: Ctrl+Z and tool keys do nothing
+  await page.locator('#btn-menu').click();
+  await page.locator('#menu-export').click();
+  await page.locator('.modal').waitFor();
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('e');
+  check('Ctrl+Z does nothing under a modal', (await painted(page)).length === 14);
+  check('tool key does nothing under a modal', (await page.evaluate(() => window.__ps.tool)) === 'pen');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('e');
+  check('keys work again after the modal closes', (await page.evaluate(() => window.__ps.tool)) === 'eraser');
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+async function s11(b) {
+  console.log(`-- 11 layer opacity is view-only: export and picker ignore it (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await newEditor(page, 'opac');
+  await pen(page, [[5, 5], [5, 5]]);
+  await page.evaluate(() => { window.__ps.doc.layers[0].opacity = 0.4; window.__ps.view.markDirty(); });
+  const alpha = await page.evaluate(async () => {
+    const { renderPngBlob } = await import('/js/ui/files.js');
+    const bmp = await createImageBitmap(await renderPngBlob(window.__ps.doc, 1));
+    const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+    const c = cv.getContext('2d');
+    c.drawImage(bmp, 0, 0);
+    return c.getImageData(5, 5, 1, 1).data[3];
+  });
+  check('export keeps alpha 255 under a 40% layer', alpha === 255, `alpha=${alpha}`);
+  await page.waitForTimeout(100);
+  const shown = await page.evaluate(() => {
+    const cv = document.getElementById('canvas'), v = window.__ps.view.view, d = window.devicePixelRatio || 1;
+    const x = Math.round((v.panX + 5.5 * v.zoom) * d), y = Math.round((v.panY + 5.5 * v.zoom) * d);
+    return Array.from(cv.getContext('2d').getImageData(x, y, 1, 1).data);
+  });
+  check('the canvas on screen still shows the layer faded (not pure black)', shown[0] > 40, JSON.stringify(shown));
+  await page.evaluate(() => window.__ps.setColor(0xff0000ff));
+  await page.keyboard.press('i');
+  await pen(page, [[5, 5], [5, 5]]);
+  check('picker returns alpha 255', (await page.evaluate(() => window.__ps.state.color >>> 24)) === 255);
+  // pan stays a float while dragging
+  await page.evaluate(() => window.__ps.view.fit());
+  const p0 = (await viewOf(page)).panX;
+  await page.evaluate(() => { for (let i = 0; i < 3; i++) window.__ps.view.panBy(0.4, 0); });
+  check('panBy keeps fractions (3 x 0.4 = 1.2)', Math.abs((await viewOf(page)).panX - (p0 + 1.2)) < 1e-6);
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+async function s12(b) {
+  console.log(`-- 12 palette skin ramps, restore picker has no accept, sound re-arms (${b.tag})`);
+  const fakeAudio = () => {
+    window.__audio = { resumes: 0, ctx: null };
+    window.AudioContext = window.webkitAudioContext = class {
+      constructor() { this.state = 'suspended'; this.currentTime = 0; this.sampleRate = 44100; this.destination = {}; window.__audio.ctx = this; }
+      createGain() { return { gain: { value: 1, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect(n) { return n; } }; }
+      resume() { window.__audio.resumes++; this.state = 'running'; return Promise.resolve(); }
+    };
+  };
+  const { browser, page, errors } = await open(b, { init: fakeAudio });
+  await newEditor(page, 'pal');
+  const pal = await (await fetch(`${base}/data/palette-zombie.json`)).json();
+  const strip = await page.evaluate(() => ({
+    label: document.querySelector('.strip-label')?.textContent,
+    hexes: [...document.querySelectorAll('.strip .sw')].map((s) => s.dataset.hex),
+  }));
+  const wantSkin = pal.skin.flat();
+  check('palette strip has the skin label ผิว', strip.label === 'ผิว');
+  check('palette strip contains every skin colour', wantSkin.every((h) => strip.hexes.includes(h)), `${wantSkin.length} skin colours`);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.evaluate(() => { window.__ps.doRestore(); })]);
+  check('restore file input has no accept filter (iOS greys out .pxsb)', await page.evaluate(() => !document.getElementById('file-restore').hasAttribute('accept')));
+  await chooser.setFiles([]);
+  await page.waitForTimeout(200);
+  // sound: the context goes to 'interrupted' (iOS) and the next touch wakes it again
+  await page.mouse.click(300, 300);
+  const r1 = await page.evaluate(() => window.__audio.resumes);
+  check('first gesture creates and resumes the audio context', r1 >= 1 && (await page.evaluate(() => window.__audio.ctx.state)) === 'running');
+  await page.evaluate(() => { window.__audio.ctx.state = 'interrupted'; });
+  await page.mouse.click(300, 300);
+  check('a later gesture resumes it again after an interruption', (await page.evaluate(() => window.__audio.resumes)) > r1);
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+// selection bar + screenshots
+async function s13(b) {
+  console.log(`-- 13 selection bar: flip / rotate / delete / done, layout, screenshots (${b.tag})`);
+  const portraitOpts = b.tag === 'webkit' ? { ...devices['iPad Pro 11'] } : null;
+  for (const portrait of portraitOpts ? [false, true] : [false]) {
+    const { browser, page, errors } = await open(b, portrait ? { opts: portraitOpts } : {});
+    const name = portrait ? 'portrait' : 'landscape';
+    await newEditor(page, 'sel');
+    await page.evaluate(() => { window.__ps.setColor(0xff0000ff); });
+    await pen(page, [[4, 4], [6, 4]]); // red 3x1
+    await page.evaluate(() => { window.__ps.setColor(0xffff0000); });
+    await pen(page, [[4, 5], [4, 5]]);
+    const view0 = await viewOf(page);
+    check(`${name}: no selection bar before selecting`, !(await page.locator('#selbar').isVisible()));
+    await page.keyboard.press('m');
+    await pen(page, [[3, 3], [8, 6]]);
+    check(`${name}: selection bar appears with a selection`, await page.locator('#selbar').isVisible());
+    const labels = await page.locator('#selbar .sbtn-lbl').allTextContents();
+    check(`${name}: bar labels are the Thai strings`, labels.join('|') === 'พลิกซ้ายขวา|พลิกบนล่าง|หมุน 90°|ลบ|เสร็จ', labels.join('|'));
+    const view1 = await viewOf(page);
+    check(`${name}: showing the bar does not move or zoom the canvas`, JSON.stringify(view0) === JSON.stringify(view1), `${JSON.stringify(view0)} vs ${JSON.stringify(view1)}`);
+    const geo = await page.evaluate(() => {
+      const ws = document.getElementById('workspace').getBoundingClientRect(), v = window.__ps.view.view, d = window.__ps.doc;
+      const bar = document.getElementById('selbar').getBoundingClientRect();
+      return { canvasBottom: ws.top + v.panY + d.h * v.zoom, barTop: bar.top, barH: bar.height, btns: [...document.querySelectorAll('#selbar .sbtn')].map((x) => { const r = x.getBoundingClientRect(); return [r.width, r.height]; }) };
+    });
+    check(`${name}: the bar does not cover the canvas`, geo.canvasBottom <= geo.barTop + 0.5, JSON.stringify(geo));
+    check(`${name}: bar is 60 px high and every button is >= 44 px`, Math.round(geo.barH) === 60 && geo.btns.every(([w, h]) => w >= 44 && h >= 44), JSON.stringify(geo.btns));
+    await page.waitForTimeout(300); // let the marching-ants frame paint
+    await shot(page, b.tag, `selection-bar-${name}`);
+    // flip: 3 red pixels at x=4..6 and a blue one at (4,5): after the flip over the selection (3..8) x mirrors
+    const px = async () => (await painted(page)).sort().join(' ');
+    const base = await px();
+    const hist0 = await page.evaluate(() => window.__ps.history.undoStack.length);
+    await page.locator('#selbar .sbtn.flip-h').click();
+    const flipped = await px();
+    check(`${name}: flip left-right mirrored the pixels`, flipped !== base && flipped.split(' ').length === base.split(' ').length && flipped.includes('7,4') && flipped.includes('7,5') && !flipped.includes('4,4'), flipped);
+    check(`${name}: the flip is one undo step`, (await page.evaluate(() => window.__ps.history.undoStack.length)) === hist0 + 1);
+    await page.locator('#btn-undo').click();
+    check(`${name}: undo restores the pixels`, (await px()) === base);
+    await page.locator('#selbar .sbtn.flip-v').click();
+    check(`${name}: flip up-down moved the pixels vertically`, (await px()).includes('6,5') && !(await px()).includes('6,4'));
+    await page.locator('#btn-undo').click();
+    await page.locator('#selbar .sbtn.rotate').click();
+    const sel = await page.evaluate(() => window.__ps.view.selection);
+    check(`${name}: rotate 90 turns the selection 6x4 into 4x6`, sel && sel.w === 4 && sel.h === 6, JSON.stringify(sel));
+    await page.locator('#btn-undo').click();
+    check(`${name}: undo after rotate restores the pixels`, (await px()) === base);
+    await page.locator('#selbar .sbtn.del').click();
+    check(`${name}: delete clears the selected pixels`, (await painted(page)).length === 0);
+    check(`${name}: delete hides the bar`, !(await page.locator('#selbar').isVisible()));
+    await page.locator('#btn-undo').click();
+    check(`${name}: undo restores the deleted pixels`, (await px()) === base);
+    await pen(page, [[3, 3], [8, 6]]);
+    await page.locator('#selbar .sbtn.done').click();
+    check(`${name}: เสร็จ closes the bar`, !(await page.locator('#selbar').isVisible()));
+    check(`${name}: back to the canvas size it had`, JSON.stringify(await viewOf(page)) === JSON.stringify(view0));
+    // layers drawer open + bar: nothing overlaps
+    await pen(page, [[3, 3], [8, 6]]);
+    await page.locator('#btn-layers').click();
+    await page.waitForTimeout(300);
+    const overlap = await page.evaluate(() => {
+      const dr = document.getElementById('drawer').getBoundingClientRect(), bar = document.getElementById('selbar').getBoundingClientRect();
+      return dr.bottom <= bar.top + 0.5 || dr.left >= bar.right - 0.5 || dr.right <= bar.left + 0.5;
+    });
+    check(`${name}: the layers drawer does not sit on top of the bar`, overlap);
+    await shot(page, b.tag, `selection-bar-layers-${name}`);
+    check(`${name}: no console errors`, errors.length === 0, errors.join(' | '));
+    await browser.close();
+  }
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

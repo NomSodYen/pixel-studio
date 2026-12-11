@@ -26,6 +26,24 @@ export class GestureMachine {
     this.ignored = new Set(); // touch ids ignored for their whole life
     this.touchStrokeId = null;
     this.g = null; // current touch gesture
+    this.lastPenT = -Infinity; // time of the latest pen event (palm-tap suppression)
+  }
+
+  // Forget every tracked pointer (tab came back, project opened). Returns the actions needed to
+  // close an open stroke, so a half-finished stroke is cancelled rather than left dangling.
+  reset() {
+    const out = [];
+    if (this.penId !== null || this.touchStrokeId !== null || (this.mouse && this.mouse.mode === 'stroke')) {
+      out.push({ kind: 'stroke-cancel', x: 0, y: 0 });
+    }
+    this.penId = null;
+    this.mouse = null;
+    this.touches.clear();
+    this.ignored.clear();
+    this.touchStrokeId = null;
+    this.g = null;
+    this.lastPenT = -Infinity;
+    return out;
   }
 
   handle(ev) {
@@ -39,10 +57,13 @@ export class GestureMachine {
   // ---- pen ----
   _pen(ev) {
     const out = [];
+    // hover moves of an untracked pen do not count as pen activity
+    if (ev.t !== undefined && (ev.type === 'down' || ev.id === this.penId)) this.lastPenT = ev.t;
     if (ev.type === 'down') {
-      if (this.penId !== null) return out;
+      // a pen-down while one is still tracked means the old pen's up/cancel was lost
+      if (this.penId !== null) out.push({ kind: 'stroke-cancel', x: ev.x, y: ev.y });
       // a pen landing makes every current touch a palm: ignore them from now on
-      if (this.touchStrokeId !== null) out.push({ kind: 'stroke-cancel', x: ev.x, y: ev.y });
+      else if (this.touchStrokeId !== null) out.push({ kind: 'stroke-cancel', x: ev.x, y: ev.y });
       for (const id of this.touches.keys()) this.ignored.add(id);
       this.touches.clear();
       this.touchStrokeId = null;
@@ -63,7 +84,12 @@ export class GestureMachine {
   _mouse(ev) {
     const out = [];
     if (ev.type === 'down') {
-      if (this.penId !== null || this.mouse) return out;
+      if (this.penId !== null) return out;
+      // a mouse-down while one is still tracked means the old up was lost: drop it, start fresh
+      if (this.mouse) {
+        if (this.mouse.mode === 'stroke') out.push({ kind: 'stroke-cancel', x: ev.x, y: ev.y });
+        this.mouse = null;
+      }
       const button = ev.button ?? 0;
       if (button === 1 || (button === 0 && this.spaceHeld)) {
         this.mouse = { id: ev.id, mode: 'pan', x: ev.x, y: ev.y };
@@ -93,6 +119,7 @@ export class GestureMachine {
   _touch(ev) {
     const out = [];
     if (ev.type === 'down') {
+      this.ignored.delete(ev.id); // an id seen before (lost up) starts over
       if (this.penId !== null || this.mouse) {
         this.ignored.add(ev.id);
         return out;
@@ -110,6 +137,13 @@ export class GestureMachine {
   }
 
   _touchDown(ev, out) {
+    if (this.touches.has(ev.id)) { // stale entry: its up was lost
+      this.touches.delete(ev.id);
+      if (this.touchStrokeId === ev.id) {
+        this.touchStrokeId = null;
+        out.push({ kind: 'stroke-cancel', x: ev.x, y: ev.y });
+      }
+    }
     if (this.touches.size === 0) {
       this.g = {
         startT: ev.t, maxCount: 0, tapOk: true, anyUp: false,
@@ -203,6 +237,8 @@ export class GestureMachine {
     if (ev.type === 'cancel') g.tapOk = false;
     if (ev.t - g.startT > TAP_MS) g.tapOk = false;
     if (tc && wasCount === 2 && this.touches.size === 1) g.beginPending = false;
+    // 3 -> 2 fingers: the pair is a different pair now, so start a new pinch baseline
+    if (tc && wasCount === 3 && this.touches.size === 2) this._startPinch();
 
     if (this.touches.size === 0) {
       if (g.tapOk && (g.maxCount === 2 || g.maxCount === 3)) {
@@ -210,7 +246,8 @@ export class GestureMachine {
         if (g.pinched) {
           out.push({ kind: 'pinch', scale: 1, cx: g.lastCx, cy: g.lastCy, dx: 0, dy: 0, reset: true });
         }
-        out.push({ kind: g.maxCount === 2 ? 'undo' : 'redo' });
+        // fingers right after the pen are palm, not an undo/redo tap
+        if (ev.t - this.lastPenT >= TAP_MS) out.push({ kind: g.maxCount === 2 ? 'undo' : 'redo' });
       }
       this.g = null;
     }

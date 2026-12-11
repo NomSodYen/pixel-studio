@@ -36,6 +36,7 @@ async function penStroke(page, pts) {
 }
 
 async function twoFingerTap(page) {
+  await page.waitForTimeout(350); // taps within 300 ms of pen activity are palm, not undo
   await page.evaluate(() => {
     const ws = document.getElementById('workspace');
     const r = ws.getBoundingClientRect();
@@ -102,7 +103,7 @@ async function run(name, launcher, contextOpts, file, tag) {
   check('canvas covers workspace', Math.abs(info.cw - info.ww) < 1 && Math.abs(info.ch - info.wh) < 1);
   check('canvas backing store at devicePixelRatio', Math.abs(info.cbw - Math.round(info.ww * info.dpr)) <= 1);
   const cx = info.panX + (info.w * info.zoom) / 2, cy = info.panY + (info.h * info.zoom) / 2;
-  check('doc centered', Math.abs(cx - info.ww / 2) <= 1 && Math.abs(cy - info.wh / 2) <= 1);
+  check('doc centered', Math.abs(cx - info.ww / 2) <= 1 && Math.abs(cy - (info.wh - 60) / 2) <= 1); // 60 px under the canvas stay free for the selection bar
   check('default tool is pen', info.tool === 'pen');
   check('empty before drawing', (await count(page)) === 0);
 
@@ -407,7 +408,14 @@ async function chrome7b(page, tag, errors) {
   await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '6'; s.dispatchEvent(new Event('input', { bubbles: true })); });
   check('stabilizer slider updates settings', (await page.evaluate(() => window.__ps.settings.stabilizer)) === 6);
   await page.evaluate(() => { const s = document.querySelector('.stab'); s.value = '3'; s.dispatchEvent(new Event('input', { bubbles: true })); });
-  check('export/backup/restore rows are live (Task 8)', (await page.locator('.menu-pop .row-btn:disabled').count()) === 0 && (await page.locator('.menu-pop .row-btn').count()) === 4);
+  check('export/backup/restore rows are live (Task 8)', (await page.locator('.menu-pop .row-btn:disabled').count()) === 0 && (await page.locator('.menu-pop .row-btn').count()) === 5);
+  // menu item "พอดีจอ" = the 0 key
+  const fitView = await page.evaluate(() => JSON.stringify(window.__ps.view.view));
+  await page.evaluate(() => { window.__ps.view.zoomAt(window.__ps.view.view.zoom + 3, 100, 100); });
+  check('zoomed away from the fit view', (await page.evaluate(() => JSON.stringify(window.__ps.view.view))) !== fitView);
+  await page.locator('#menu-fit').click();
+  check('menu พอดีจอ restores the fit view like the 0 key', (await page.evaluate(() => JSON.stringify(window.__ps.view.view))) === fitView);
+  await page.locator('#btn-menu').click();
   if (tag === 'webkit') await shot(page, '7b-menu-webkit.png');
   await page.keyboard.press('Escape');
   check('Escape closes the menu', await page.locator('.menu-pop').count() === 0);
@@ -430,7 +438,7 @@ async function chrome7b(page, tag, errors) {
       const m = await import('/js/ui/icons.js');
       const d = document.createElement('div');
       d.id = 'sheet';
-      d.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:256px;background:#20241b;color:#ebe6cc;display:grid;grid-template-columns:repeat(8,64px);z-index:999';
+      d.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:320px;background:#20241b;color:#ebe6cc;display:grid;grid-template-columns:repeat(8,64px);z-index:999';
       for (const n of m.ICON_NAMES) {
         const c = document.createElement('div');
         c.style.cssText = 'width:64px;height:64px;display:grid;place-items:center';

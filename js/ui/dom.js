@@ -13,9 +13,11 @@ export function el(tag, props = {}, ...kids) {
 }
 
 // Close `pop` when the user presses outside it (or Escape). Returns a remover.
+// The press that closes it is consumed: it must not also start a stroke on the canvas underneath.
 export function dismissOnOutside(pop, close, ignore = []) {
   const down = (e) => {
     if (pop.contains(e.target) || ignore.some((n) => n && n.contains(e.target))) return;
+    e.stopPropagation(); // capture phase on document: the workspace never sees this pointerdown
     close();
   };
   const key = (e) => { if (e.key === 'Escape') close(); };

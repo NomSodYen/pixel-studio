@@ -150,11 +150,11 @@ function makePicker() {
     if (!flat.inBounds(x, y)) return;
     const c = flat.get(x, y);
     if ((c >>> 24) === 0) return;
-    ctx.setColor(c);
+    ctx.setColor((c | 0xff000000) >>> 0); // a picked colour is always fully opaque
   };
   return {
     id: 'picker',
-    down(ctx, x, y) { flat = flatten(ctx.doc); sample(ctx, x, y); },
+    down(ctx, x, y) { flat = flatten(ctx.doc, { useOpacity: false }); sample(ctx, x, y); },
     move(ctx, x, y) { sample(ctx, x, y); },
     up() { flat = null; },
     cancel() { flat = null; },
@@ -203,6 +203,7 @@ function commitSelection(ctx) {
   if (!float) return;
   const f = float;
   float = null;
+  mode = null; // a drag in progress ends here; later moves must not touch the (gone) float
   const patch = f.sb.toPatch();
   if (patch) ctx.history.push(patch);
   preview(ctx);
@@ -236,6 +237,7 @@ function deleteSelection(ctx) {
     finish(ctx, sb);
   }
   sel = null;
+  mode = null;
   preview(ctx);
 }
 
@@ -297,17 +299,20 @@ const select = {
 };
 
 // Put lifted pixels back exactly as before the lift; no patch; selection stays at its source.
+// Returns true when the float had visibly changed something (so an undo can stop right here).
 function cancelFloat(ctx) {
-  if (!float) return;
+  if (!float) return false;
   const f = float;
   float = null;
   mode = null;
+  const visible = f.sb.changed > 0;
   f.sb.revert();
   sel = { x: f.srcX, y: f.srcY, w: f.srcW, h: f.srcH };
   if (ctx) preview(ctx);
+  return visible;
 }
 
-// Undo/redo while floating = cancel the move first, then act on the previous real action.
+// Undo/redo while floating: if the float had moved something, cancelling it IS the undo step.
 export function installSelectionGuard(history, getCtx) {
   history.beforeUndoRedo = () => selectionApi.cancelFloat(getCtx());
 }

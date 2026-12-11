@@ -79,15 +79,10 @@ export function createSound(settings) {
   }
 
   function attach() {
-    // iPad: pointerdown is not a user activation for audio, click/touchend/keydown are. Keep trying
-    // on every gesture until the context really is 'running' (cannot be verified headless).
-    const EVENTS = ['pointerdown', 'click', 'touchend', 'keydown'];
-    const handler = () => {
-      unlock();
-      if (running()) { for (const t of EVENTS) document.removeEventListener(t, handler, true); return; }
-      if (ctx) ctx.onstatechange = () => { if (running()) for (const t of EVENTS) document.removeEventListener(t, handler, true); };
-    };
-    for (const t of EVENTS) document.addEventListener(t, handler, true);
+    // iPad: pointerdown is not a user activation for audio, click/touchend/keydown are. The listeners
+    // stay for good: iOS drops the context to 'interrupted'/'suspended' after a call or app switch,
+    // and the next touch must wake it again. unlock() only does work while it is not 'running'.
+    for (const t of ['pointerdown', 'click', 'touchend', 'keydown']) document.addEventListener(t, unlock, true);
     document.addEventListener('ps-action', (e) => {
       const a = e.detail;
       if (typeof a !== 'string') return;

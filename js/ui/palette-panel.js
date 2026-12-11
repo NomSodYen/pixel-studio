@@ -45,6 +45,12 @@ export function mountPalette(root, api, gamePalette) {
     strip.replaceChildren();
     const groups = gamePalette.ramps && gamePalette.ramps.length ? gamePalette.ramps : [gamePalette.colors];
     for (const g of groups) strip.append(el('div', { class: 'grp' }, g.map(swatchBtn)));
+    // skin tones come as their own ramps, after a small label
+    const skin = gamePalette.skin || [];
+    if (skin.length) {
+      strip.append(el('span', { class: 'strip-label', role: 'separator', text: TH.palette.skin }));
+      for (const g of skin) strip.append(el('div', { class: 'grp skin' }, g.map(swatchBtn)));
+    }
     if (custom.length) strip.append(el('div', { class: 'grp mine', title: TH.palette.mine }, custom.map(swatchBtn)));
     markCurrent();
   }

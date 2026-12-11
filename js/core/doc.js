@@ -67,8 +67,9 @@ export function setLayerProp(doc, index, key, value) {
   return { type: 'layer-prop', layerId: layer.id, key, before, after: value };
 }
 
-// Visible layers bottom -> top, source-over with layer opacity.
-export function flatten(doc) {
+// Visible layers bottom -> top, source-over. Layer opacity is a VIEW setting (spec 7.2): the
+// on-screen canvas passes useOpacity:true (the default); export, the picker and thumbnails pass false.
+export function flatten(doc, { useOpacity = true } = {}) {
   const out = new PixelImage(doc.w, doc.h);
   const n = doc.w * doc.h;
   for (let i = 0; i < n; i++) {
@@ -76,7 +77,7 @@ export function flatten(doc) {
     for (const L of doc.layers) {
       if (!L.visible) continue;
       const c = L.img.data[i];
-      const sa = ((c >>> 24) / 255) * L.opacity;
+      const sa = ((c >>> 24) / 255) * (useOpacity ? L.opacity : 1);
       if (sa <= 0) continue;
       const oa = sa + a * (1 - sa);
       r = ((c & 255) * sa + r * a * (1 - sa)) / oa;

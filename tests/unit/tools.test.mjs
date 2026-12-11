@@ -112,6 +112,16 @@ test('shapes: preview then one patch; filled flag', () => {
   assert.equal(img().get(4, 7), RED);
 });
 
+test('picker gives alpha 255 even from a half-opaque layer or a semi-transparent pixel', () => {
+  const { doc, ctx, picked } = setup();
+  doc.layers[0].img.set(1, 1, rgba(10, 20, 30, 100));
+  doc.layers[0].img.set(2, 2, RED);
+  doc.layers[0].opacity = 0.4;
+  TOOLS.picker.down(ctx, 1, 1); TOOLS.picker.up(ctx);
+  TOOLS.picker.down(ctx, 2, 2); TOOLS.picker.up(ctx);
+  assert.deepEqual(picked, [rgba(10, 20, 30, 255), RED]);
+});
+
 test('picker samples flattened doc; transparent does not call setColor', () => {
   const { ctx, picked } = setup();
   TOOLS.pen.down(ctx, 2, 2); TOOLS.pen.up(ctx);
@@ -184,7 +194,7 @@ test('select on locked layer: move blocked, delete blocked', () => {
   selectionApi.clearSelection(ctx);
 });
 
-test('undo while floating cancels the move, then undoes the rect; redo restores', () => {
+test('undo while floating cancels the move ONLY; the next undo undoes the rect; redo restores', () => {
   const { doc, ctx, history, img } = setup();
   selectionApi.clearSelection(ctx);
   installSelectionGuard(history, () => ctx);
@@ -193,13 +203,67 @@ test('undo while floating cancels the move, then undoes the rect; redo restores'
   selectRect(ctx, 1, 1, 2, 2);
   TOOLS.select.down(ctx, 1, 1); TOOLS.select.move(ctx, 4, 1); TOOLS.select.up(ctx, 4, 1);
   assert.equal(selectionApi.isFloating(), true);
-  history.undo(doc);
+  history.undo(doc); // one undo: only the move goes away
   assert.equal(selectionApi.isFloating(), false);
+  assert.equal(lit(img()).length, 4);
+  assert.equal(img().get(1, 1), BLUE);
+  assert.equal(history.undoStack.length, 1);
+  history.undo(doc); // the next one removes the rect
   assert.equal(lit(img()).length, 0);
   history.redo(doc);
   assert.equal(lit(img()).length, 4);
   assert.equal(img().get(1, 1), BLUE);
   selectionApi.clearSelection(ctx);
+});
+
+test('redo while floating cancels the move only and keeps the redo stack', () => {
+  const { doc, ctx, history, img } = setup();
+  selectionApi.clearSelection(ctx);
+  installSelectionGuard(history, () => ctx);
+  ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  history.undo(doc);
+  assert.equal(history.canRedo, true);
+  TOOLS.pen.down(ctx, 6, 6); TOOLS.pen.up(ctx, 6, 6); // new action clears redo, so rebuild one
+  history.undo(doc);
+  selectRect(ctx, 6, 6, 6, 6); // empty-area selection, nothing changes when it floats
+  TOOLS.select.down(ctx, 6, 6); TOOLS.select.up(ctx, 6, 6);
+  assert.equal(selectionApi.isFloating(), true);
+  history.redo(doc); // float changed nothing: behaves like before, the redo happens
+  assert.equal(img().get(6, 6), RED);
+  selectionApi.clearSelection(ctx);
+});
+
+test('stroke A, select, drag, one undo: A is still there and the move is gone', () => {
+  const { doc, ctx, history, img } = setup();
+  selectionApi.clearSelection(ctx);
+  installSelectionGuard(history, () => ctx);
+  TOOLS.pen.down(ctx, 1, 1); TOOLS.pen.up(ctx, 2, 1); // stroke A
+  selectRect(ctx, 1, 1, 2, 1);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.move(ctx, 4, 3); TOOLS.select.up(ctx, 4, 3);
+  history.undo(doc);
+  assert.equal(img().get(1, 1), RED);
+  assert.equal(img().get(2, 1), RED);
+  assert.equal(img().get(4, 3), TRANSPARENT);
+  assert.equal(history.undoStack.length, 1);
+  selectionApi.clearSelection(ctx);
+});
+
+test('commit in the middle of a drag leaves later select moves harmless (no TypeError)', () => {
+  const { ctx, img } = setup();
+  selectionApi.clearSelection(ctx);
+  ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  selectRect(ctx, 1, 1, 2, 2);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.move(ctx, 3, 1);
+  selectionApi.commitSelection(ctx); // e.g. a tool switch mid-drag
+  assert.doesNotThrow(() => { TOOLS.select.move(ctx, 4, 1); TOOLS.select.up(ctx, 4, 1); });
+  selectRect(ctx, 6, 6, 7, 7);
+  TOOLS.select.down(ctx, 6, 6); TOOLS.select.move(ctx, 6, 7);
+  selectionApi.cancelFloat(ctx);
+  assert.doesNotThrow(() => { TOOLS.select.move(ctx, 7, 7); TOOLS.select.up(ctx, 7, 7); });
+  selectionApi.clearSelection(ctx);
+  assert.ok(img());
 });
 
 test('cancelFloat restores pixels, no patch, keeps selection; no-op when not floating', () => {

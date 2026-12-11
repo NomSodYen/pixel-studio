@@ -183,6 +183,19 @@ test('flatten: opacity 0.5 red over transparent gives alpha ~128', () => {
   assert.equal(flatten(d).get(1, 0), 0);
 });
 
+test('flatten useOpacity:false ignores layer opacity (export / picker / thumbnails)', () => {
+  const d = createDoc({ w: 2, h: 1 });
+  d.layers[0].img.set(0, 0, RED);
+  d.layers[0].opacity = 0.4;
+  assert.equal(unpack(flatten(d, { useOpacity: false }).get(0, 0))[3], 255);
+  assert.ok(unpack(flatten(d, { useOpacity: true }).get(0, 0))[3] < 120);
+  assert.ok(unpack(flatten(d).get(0, 0))[3] < 120); // default is the on-screen look
+  addLayer(d);
+  d.layers[1].img.set(0, 0, BLUE);
+  d.layers[1].opacity = 0.5;
+  assert.equal(flatten(d, { useOpacity: false }).get(0, 0), BLUE);
+});
+
 test('flatten: stacking, hidden layers, opaque top wins', () => {
   const d = createDoc({ w: 1, h: 1 });
   d.layers[0].img.set(0, 0, RED);

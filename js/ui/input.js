@@ -19,7 +19,8 @@ const WHEEL_STEP = 80; // normalized wheel units per zoom step
 
 // getHistory(): the CURRENT project's history (a new one is made per opened project; the caller
 // installs the selection guard on it). isActive(): false while the home screen is showing.
-export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, onAction, settings, isActive = () => true }) {
+// isBlocked(): true while a modal / onboarding card is up (keyboard shortcuts must do nothing then).
+export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, onAction, settings, isActive = () => true, isBlocked = () => false }) {
   const gm = new GestureMachine({ fingerDraw: !!settings.fingerDraw });
   const stab = new Stabilizer(settings.stabilizer ?? 2);
   const notify = (name) => { if (onAction) onAction(name); };
@@ -50,6 +51,20 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, on
     if (kind === 'undo') history.undo(doc); else history.redo(doc);
     syncView();
     notify(kind);
+  }
+
+  // Abandon the stroke in progress (tool switch mid-drag, tab hidden, project change).
+  function cancelStroke() {
+    if (!stroke) return;
+    const s = stroke;
+    stroke = null;
+    s.tool.cancel(getCtx());
+    syncView();
+  }
+
+  // Forget every tracked finger/pen/mouse: a lost pointerup must never leave the machine stuck.
+  function resetGestures() {
+    for (const a of gm.reset()) apply(a);
   }
 
   function apply(a) {
@@ -145,8 +160,16 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, on
   workspaceEl.addEventListener('pointerup', end('up'));
   workspaceEl.addEventListener('pointercancel', end('cancel'));
   // pen left the window / capture stolen: the pointerup never comes, so cancel the stroke
+  // (also covers a locked/hidden layer, where there is no stroke object but the machine still tracks the pen)
   workspaceEl.addEventListener('lostpointercapture', (e) => {
-    if (stroke && stroke.pid === e.pointerId) feed('cancel', e);
+    const id = e.pointerId;
+    if ((stroke && stroke.pid === id) || id === gm.penId || (gm.mouse && gm.mouse.id === id) || gm.touches.has(id) || gm.ignored.has(id)) {
+      feed('cancel', e);
+    }
+  });
+  // coming back from another app / tab: any pointer we still "hold" lost its up while we were away
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resetGestures();
   });
 
   workspaceEl.addEventListener('wheel', (e) => {
@@ -164,18 +187,15 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, on
     }
   }, { passive: false });
 
-  // iOS pinch/double-tap/context menu must not hijack the editor
-  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
-    workspaceEl.addEventListener(type, (e) => e.preventDefault());
-  }
-  for (const type of ['dblclick', 'contextmenu']) {
-    document.addEventListener(type, (e) => e.preventDefault());
+  // The page itself must never zoom: iOS pinch / double-tap / context menu are blocked everywhere.
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu']) {
+    document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
   }
 
   const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable;
 
   window.addEventListener('keydown', (e) => {
-    if (typing(e) || !isActive()) return;
+    if (typing(e) || !isActive() || isBlocked()) return;
     const key = e.key;
     const mod = e.ctrlKey || e.metaKey;
     if (key === ' ') {
@@ -213,5 +233,5 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, getHistory, on
   window.addEventListener('keyup', (e) => { if (e.key === ' ') gm.spaceHeld = false; });
   window.addEventListener('blur', () => { gm.spaceHeld = false; });
 
-  return { gm, syncView, undoRedo };
+  return { gm, syncView, undoRedo, cancelStroke, resetGestures };
 }

@@ -82,7 +82,7 @@ export class History {
     this.undoStack = [];
     this.redoStack = [];
     this.onChange = null;
-    this.beforeUndoRedo = null; // optional hook, runs first in undo()/redo()
+    this.beforeUndoRedo = null; // optional hook, runs first; returning true means it used up this undo/redo
   }
   push(patch) {
     if (!patch) return;
@@ -93,7 +93,7 @@ export class History {
   }
   // A patch whose target layer no longer exists is consumed but changes nothing -> false.
   undo(doc) {
-    if (this.beforeUndoRedo) this.beforeUndoRedo();
+    if (this.beforeUndoRedo && this.beforeUndoRedo()) return true;
     const p = this.undoStack.pop();
     if (!p) return false;
     this.redoStack.push(p);
@@ -102,7 +102,7 @@ export class History {
     return ok;
   }
   redo(doc) {
-    if (this.beforeUndoRedo) this.beforeUndoRedo();
+    if (this.beforeUndoRedo && this.beforeUndoRedo()) return true;
     const p = this.redoStack.pop();
     if (!p) return false;
     this.undoStack.push(p);

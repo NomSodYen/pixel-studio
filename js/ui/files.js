@@ -29,7 +29,7 @@ function canvasOf(img) {
 // Flattened visible layers at an integer scale. The scaling is done on the pixel data itself
 // (integer blocks), so no browser filtering can blur it.
 export async function renderPngBlob(doc, scale = 1) {
-  const img = scaleNearest(flatten(doc), scale);
+  const img = scaleNearest(flatten(doc, { useOpacity: false }), scale);
   if (hasCompression()) {
     // exact bytes, no canvas (a canvas premultiplies alpha and would alter semi-transparent pixels)
     try { return new Blob([await encodePng(img)], { type: 'image/png' }); } catch { /* fall back */ }
@@ -115,7 +115,7 @@ export function pickRestoreFile() {
       input = document.createElement('input');
       input.type = 'file';
       input.id = 'file-restore';
-      input.accept = '.pxsb,.pxs';
+      // no `accept`: iOS greys out unknown extensions (.pxsb) in the Files picker. The content is validated anyway.
       input.hidden = true;
       document.body.appendChild(input);
     }

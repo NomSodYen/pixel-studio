@@ -73,8 +73,29 @@ function openDb() {
   });
 }
 
+// A connection can die while the app sits in the background (iOS): InvalidStateError /
+// UnknownError, or db.onclose. Reopen and retry the call once.
+const isStale = (e) => !!e && !!e.cause && (e.cause.name === 'InvalidStateError' || e.cause.name === 'UnknownError');
+
 export async function openStore() {
-  const db = await openDb();
+  let db = null;
+  const connect = async () => {
+    const d = await openDb();
+    d.onclose = () => { if (db === d) db = null; };
+    d.onversionchange = () => { d.close(); if (db === d) db = null; };
+    db = d;
+    return d;
+  };
+  await connect();
+  const run = async (mode, fn) => {
+    try {
+      return await tx(db || (await connect()), mode, fn);
+    } catch (e) {
+      if (!isStale(e)) throw e;
+      db = null;
+      return tx(await connect(), mode, fn);
+    }
+  };
   return {
     async saveProject(doc, thumbDataUrl) {
       let record;
@@ -83,10 +104,10 @@ export async function openStore() {
       } catch (e) {
         throw toStorageError(e);
       }
-      await tx(db, 'readwrite', (s) => { s.put(record); });
+      await run('readwrite', (s) => { s.put(record); });
     },
     async loadProject(id) {
-      const rec = await tx(db, 'readonly', (s) => req(s.get(id)));
+      const rec = await run('readonly', (s) => req(s.get(id)));
       if (!rec) throw new StorageError('Project not found', 'other');
       try {
         return parseDoc(rec.pxs);
@@ -95,16 +116,16 @@ export async function openStore() {
       }
     },
     async listProjects() {
-      const all = await tx(db, 'readonly', (s) => req(s.getAll()));
+      const all = await run('readonly', (s) => req(s.getAll()));
       return all
         .map(({ id, name, updatedAt, thumb }) => ({ id, name, updatedAt, thumb }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async deleteProject(id) {
-      await tx(db, 'readwrite', (s) => { s.delete(id); });
+      await run('readwrite', (s) => { s.delete(id); });
     },
     async renameProject(id, name) {
-      await tx(db, 'readwrite', (s) => new Promise((resolve, reject) => {
+      await run('readwrite', (s) => new Promise((resolve, reject) => {
         const g = s.get(id);
         g.onsuccess = () => {
           const rec = g.result;

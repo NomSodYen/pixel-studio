@@ -222,3 +222,105 @@ test('pen cancel -> stroke-cancel', () => {
     ev('cancel', 1, 'pen', 1, 1, 5),
   ])), ['stroke-start', 'stroke-cancel']);
 });
+
+// ---- final review wave: stuck ids, 3->2 jump, dead pen, tap-after-pen, reset ----
+test('F1: a touch id whose up was lost during a pen stroke pans normally when it comes back', () => {
+  const gm = new GestureMachine({});
+  run(gm, [
+    ev('down', 1, 'pen', 10, 10, 0),
+    ev('down', 3, 'touch', 200, 200, 5), // palm: ignored for its whole life
+    ev('up', 1, 'pen', 10, 10, 20),
+    // touch id 3 up never arrives (lost)
+  ]);
+  const a = run(gm, [
+    ev('down', 3, 'touch', 100, 100, 1000),
+    ev('move', 3, 'touch', 130, 100, 1020),
+    ev('up', 3, 'touch', 130, 100, 1040),
+  ]);
+  assert.deepEqual(a, [{ kind: 'pan', dx: 30, dy: 0 }]);
+});
+
+test('F1: a duplicate touch-down for a tracked id cancels the stale finger stroke first', () => {
+  const gm = new GestureMachine({ fingerDraw: true });
+  const a = run(gm, [ev('down', 1, 'touch', 10, 10, 0), ev('down', 1, 'touch', 12, 10, 500)]);
+  assert.deepEqual(kinds(a), ['stroke-start', 'stroke-cancel', 'stroke-start']);
+});
+
+test('F1: ghost finger from a lost up does not turn a later two-finger tap into a redo', () => {
+  const gm = new GestureMachine({});
+  run(gm, [ev('down', 5, 'touch', 50, 50, 0)]); // up for id 5 lost
+  const a = run(gm, [
+    ev('down', 5, 'touch', 60, 60, 1000), // same id again: the stale entry is replaced
+    ev('up', 5, 'touch', 60, 60, 1020),
+    ev('down', 21, 'touch', 100, 100, 2000),
+    ev('down', 22, 'touch', 200, 100, 2010),
+    ev('up', 21, 'touch', 100, 100, 2050),
+    ev('up', 22, 'touch', 200, 100, 2060),
+  ]);
+  assert.deepEqual(kinds(a), ['undo']);
+});
+
+test('F2: lifting one of three fingers re-baselines the pinch (no scale/pan jump)', () => {
+  const gm = new GestureMachine({});
+  run(gm, [
+    ev('down', 1, 'touch', 100, 100, 0),
+    ev('down', 2, 'touch', 200, 100, 10),
+    ev('down', 3, 'touch', 100, 300, 20),
+    ev('up', 1, 'touch', 100, 100, 700),
+  ]);
+  const a = run(gm, [ev('move', 2, 'touch', 202, 100, 720)]);
+  assert.equal(a.length, 1);
+  assert.equal(a[0].kind, 'pinch');
+  assert.equal(a[0].begin, true);
+  assert.ok(Math.abs(a[0].scale - 1) < 0.02, `scale ${a[0].scale}`);
+  assert.ok(Math.abs(a[0].dx - 1) < 1e-9 && Math.abs(a[0].dy) < 1e-9, `pan ${a[0].dx},${a[0].dy}`);
+});
+
+test('F3: a pen-down after a lost pen-up cancels the old stroke and starts the new one', () => {
+  const gm = new GestureMachine({});
+  const a = run(gm, [
+    ev('down', 7, 'pen', 10, 10, 0),
+    ev('down', 8, 'pen', 40, 40, 900), // up/cancel for 7 never came
+    ev('move', 8, 'pen', 44, 40, 910),
+    ev('up', 8, 'pen', 44, 40, 920),
+  ]);
+  assert.deepEqual(kinds(a), ['stroke-start', 'stroke-cancel', 'stroke-start', 'stroke-move', 'stroke-end']);
+  assert.equal(gm.penId, null);
+});
+
+test('F3: same for the mouse', () => {
+  const gm = new GestureMachine({});
+  const a = run(gm, [
+    ev('down', 1, 'mouse', 10, 10, 0, { button: 0 }),
+    ev('down', 1, 'mouse', 20, 20, 900, { button: 0 }),
+    ev('up', 1, 'mouse', 20, 20, 920, { button: 0 }),
+  ]);
+  assert.deepEqual(kinds(a), ['stroke-start', 'stroke-cancel', 'stroke-start', 'stroke-end']);
+});
+
+test('tap suppression: a two-finger tap within 300 ms after pen activity does nothing', () => {
+  const gm = new GestureMachine({});
+  run(gm, [ev('down', 1, 'pen', 10, 10, 0), ev('move', 1, 'pen', 20, 10, 50), ev('up', 1, 'pen', 20, 10, 100)]);
+  const tap = (t0) => run(gm, [
+    ev('down', 21, 'touch', 100, 100, t0),
+    ev('down', 22, 'touch', 200, 100, t0 + 10),
+    ev('up', 21, 'touch', 100, 100, t0 + 40),
+    ev('up', 22, 'touch', 200, 100, t0 + 50),
+  ]);
+  assert.ok(!kinds(tap(150)).includes('undo'), 'tap 50 ms after the pen lifted is a palm');
+  assert.ok(kinds(tap(1000)).includes('undo'), 'a later tap still undoes');
+});
+
+test('reset() drops every tracked pointer and cancels an open stroke', () => {
+  const gm = new GestureMachine({});
+  run(gm, [ev('down', 7, 'pen', 10, 10, 0)]);
+  const a = gm.reset();
+  assert.deepEqual(kinds(a), ['stroke-cancel']);
+  assert.equal(gm.penId, null);
+  const b = run(gm, [ev('down', 7, 'pen', 10, 10, 10)]);
+  assert.deepEqual(kinds(b), ['stroke-start']);
+  gm.reset();
+  run(gm, [ev('down', 1, 'touch', 1, 1, 0), ev('down', 2, 'touch', 9, 9, 5)]);
+  assert.deepEqual(gm.reset(), []);
+  assert.equal(gm.touches.size, 0);
+});

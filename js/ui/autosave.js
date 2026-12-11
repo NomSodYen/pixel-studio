@@ -79,7 +79,7 @@ const THUMB_MAX = 64;
 
 // <= 64 px on the longest side, nearest neighbour (small docs keep their native size).
 export function makeThumbDataUrl(doc) {
-  const flat = flatten(doc);
+  const flat = flatten(doc, { useOpacity: false });
   const src = document.createElement('canvas');
   src.width = doc.w;
   src.height = doc.h;

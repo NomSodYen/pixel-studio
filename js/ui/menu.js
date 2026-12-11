@@ -1,4 +1,4 @@
-// Menu popover: grids, finger drawing, stabilizer, sound, export, backup, restore, help.
+// Menu popover: fit to screen, grids, finger drawing, stabilizer, sound, export, backup, restore, help.
 import { el, dismissOnOutside } from './dom.js';
 import { TH } from './strings-th.js';
 
@@ -70,6 +70,7 @@ export function mountMenu(api) {
       el('div', { class: 'row-group' }, el('span', { class: 'row-label', text: M.stabilizer }), el('div', { class: 'slider-row' }, stab, stabVal)),
       toggleRow('sound', M.sound),
       el('div', { class: 'row-sep' }),
+      row('menu-fit', M.fit, () => api.fit()),
       row('menu-export', M.exportPng, () => api.exportPng()),
       row('menu-backup', M.backup, () => api.backup()),
       row('menu-restore', M.restore, () => api.restore()),

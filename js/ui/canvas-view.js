@@ -20,7 +20,9 @@ export class CanvasView {
     this.showGrid = true;
     this.tileGrid = 0; // 0 | 8 | 16
     this.mirror = false;
-    this.selection = null; // null | {x,y,w,h}
+    this._selection = null; // null | {x,y,w,h}; use the `selection` accessor
+    this.onSelection = null; // (sel|null) => void, called when the rectangle changes
+    this.reserveBottom = 0; // room kept free under the fitted canvas (where the selection bar appears)
     this.inset = { right: 0, bottom: 0 }; // workspace area covered by the layers drawer/sheet
     this.cssW = 0;
     this.cssH = 0;
@@ -37,6 +39,15 @@ export class CanvasView {
     this._resize();
     this._tick = this._tick.bind(this);
     this._raf = requestAnimationFrame(this._tick);
+  }
+
+  get selection() { return this._selection; }
+  set selection(v) {
+    const a = this._selection;
+    const same = a === v || (a && v && a.x === v.x && a.y === v.y && a.w === v.w && a.h === v.h);
+    this._selection = v;
+    this._dirty = true;
+    if (!same && this.onSelection) this.onSelection(v);
   }
 
   setDoc(doc) {
@@ -59,7 +70,7 @@ export class CanvasView {
 
   fit() {
     if (!this.doc || !this.cssW) return;
-    this.view = fitView(this.doc.w, this.doc.h, this.cssW - this.inset.right, this.cssH - this.inset.bottom);
+    this.view = fitView(this.doc.w, this.doc.h, this.cssW - this.inset.right, this.cssH - this.inset.bottom - this.reserveBottom);
     this._autoFit = true;
     this._dirty = true;
   }
@@ -81,6 +92,12 @@ export class CanvasView {
     }
   }
 
+  // Keep `px` of the workspace bottom free when auto-fitting (see selbar.js). Manual views are left alone.
+  setReserveBottom(px) {
+    this.reserveBottom = Math.max(0, px);
+    if (this._autoFit) this.fit();
+  }
+
   zoomAt(newZoom, cx, cy) {
     this.view = zoomAt(this.view, newZoom, cx, cy);
     this._autoFit = false;
@@ -88,7 +105,7 @@ export class CanvasView {
   }
 
   panBy(dx, dy) {
-    this.view = { ...this.view, panX: Math.round(this.view.panX + dx), panY: Math.round(this.view.panY + dy) };
+    this.view = { ...this.view, panX: this.view.panX + dx, panY: this.view.panY + dy };
     this._autoFit = false;
     this._dirty = true;
   }
@@ -96,7 +113,8 @@ export class CanvasView {
   // Workspace-relative -> canvas pixel; arguments are CLIENT coordinates.
   screenToPixel(clientX, clientY) {
     const r = this.workspace.getBoundingClientRect();
-    return screenToPixel(this.view, clientX - r.left, clientY - r.top);
+    const v = { ...this.view, panX: Math.round(this.view.panX), panY: Math.round(this.view.panY) };
+    return screenToPixel(v, clientX - r.left, clientY - r.top);
   }
 
   // Re-measure now (the workspace was hidden and has just been shown again).
@@ -126,7 +144,9 @@ export class CanvasView {
 
   _draw(now) {
     const { g, doc, cssW, cssH, dpr } = this;
-    const { zoom, panX, panY } = this.view;
+    // pan is kept as a float while dragging; only the drawing (and hit-testing) snaps to whole px
+    const { zoom } = this.view;
+    const panX = Math.round(this.view.panX), panY = Math.round(this.view.panY);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.imageSmoothingEnabled = false;
 
@@ -165,7 +185,7 @@ export class CanvasView {
     // document pixels
     if (this._docDirty) {
       this._docDirty = false;
-      const flat = flatten(doc);
+      const flat = flatten(doc, { useOpacity: true }); // opacity is a view-only setting
       this._offG.putImageData(new ImageData(new Uint8ClampedArray(flat.data.buffer), doc.w, doc.h), 0, 0);
     }
     g.drawImage(this._off, panX, panY, dw, dh);

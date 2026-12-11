@@ -1,5 +1,8 @@
 // Project file (.pxs) and backup (.pxs-backup) formats. No DOM, no deps.
 import { PixelImage } from './image.js';
+import { TH } from '../ui/strings-th.js'; // plain data, no DOM: Thai text lives only in strings-th.js
+
+const E = TH.pxs;
 
 export class PxsError extends Error {
   constructor(message) {
@@ -24,9 +27,9 @@ function base64ToUint32(text, expectedBytes) {
   try {
     bin = atob(text);
   } catch {
-    throw new PxsError('ข้อมูลภาพในไฟล์เสียหาย');
+    throw new PxsError(E.badData);
   }
-  if (bin.length !== expectedBytes) throw new PxsError('ข้อมูลภาพในไฟล์เสียหาย');
+  if (bin.length !== expectedBytes) throw new PxsError(E.badData);
   const out = new Uint32Array(expectedBytes / 4);
   const view = new Uint8Array(out.buffer);
   for (let i = 0; i < bin.length; i++) view[i] = bin.charCodeAt(i);
@@ -55,17 +58,17 @@ function docToObject(doc) {
 
 function objectToDoc(o) {
   if (!o || typeof o !== 'object' || o.format !== 'pxs') {
-    throw new PxsError('ไฟล์นี้ไม่ใช่งานของ Pixel Studio');
+    throw new PxsError(E.notPxs);
   }
   if (typeof o.version !== 'number' || o.version > 1) {
-    throw new PxsError('ไฟล์นี้มาจากเวอร์ชันใหม่กว่า กรุณาอัปเดตแอป');
+    throw new PxsError(E.newer);
   }
   const { w, h } = o;
   const okSize = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIZE;
-  if (!okSize(w) || !okSize(h)) throw new PxsError('ขนาดภาพต้องอยู่ระหว่าง 1 ถึง 256');
-  if (!Array.isArray(o.layers) || o.layers.length === 0) throw new PxsError('ไฟล์นี้ไม่มีเลเยอร์');
+  if (!okSize(w) || !okSize(h)) throw new PxsError(E.size);
+  if (!Array.isArray(o.layers) || o.layers.length === 0) throw new PxsError(E.noLayers);
   const layers = o.layers.map((L) => {
-    if (!L || typeof L.data !== 'string') throw new PxsError('ข้อมูลภาพในไฟล์เสียหาย');
+    if (!L || typeof L.data !== 'string') throw new PxsError(E.badData);
     const opacity = typeof L.opacity === 'number' && L.opacity >= 0 && L.opacity <= 1 ? L.opacity : 1;
     return {
       id: typeof L.id === 'string' ? L.id : crypto.randomUUID(),
@@ -91,7 +94,7 @@ function parseJson(text) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new PxsError('ไฟล์นี้ไม่ใช่งานของ Pixel Studio');
+    throw new PxsError(E.notPxs);
   }
 }
 
@@ -126,21 +129,21 @@ export function parseDocObject(o) {
 
 export function parseBackupObject(o) {
   if (!o || typeof o !== 'object' || o.format !== 'pxs-backup') {
-    throw new PxsError('ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Pixel Studio');
+    throw new PxsError(E.notBackup);
   }
   if (typeof o.version !== 'number' || o.version > 1) {
-    throw new PxsError('ไฟล์นี้มาจากเวอร์ชันใหม่กว่า กรุณาอัปเดตแอป');
+    throw new PxsError(E.newer);
   }
-  if (!Array.isArray(o.projects)) throw new PxsError('ไฟล์สำรองเสียหาย');
+  if (!Array.isArray(o.projects)) throw new PxsError(E.badBackup);
   const projects = [];
   const skipped = [];
   o.projects.forEach((p, index) => {
     try {
-      if (!p || typeof p !== 'object' || typeof p.updatedAt !== 'number') throw new PxsError('ไฟล์สำรองเสียหาย');
+      if (!p || typeof p !== 'object' || typeof p.updatedAt !== 'number') throw new PxsError(E.badBackup);
       projects.push({ doc: objectToDoc(p.doc), updatedAt: p.updatedAt });
     } catch (e) {
       const name = p && p.doc && typeof p.doc.name === 'string' ? p.doc.name : '';
-      skipped.push({ index, name, reason: e instanceof PxsError ? e.message : 'ไฟล์สำรองเสียหาย' });
+      skipped.push({ index, name, reason: e instanceof PxsError ? e.message : E.badBackup });
     }
   });
   return { projects, skipped };

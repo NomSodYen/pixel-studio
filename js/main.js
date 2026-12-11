@@ -6,8 +6,9 @@ import { openStore } from './core/storage.js';
 import { CanvasView } from './ui/canvas-view.js';
 import { attachInput, commitPending } from './ui/input.js';
 import { TH } from './ui/strings-th.js';
-import { toast, showUpdateRow, showBanner, hideBanner, pixelDissolve, installPressFeedback, openModal } from './ui/feedback.js';
+import { toast, showUpdateRow, showBanner, hideBanner, pixelDissolve, installPressFeedback, openModal, modalOpen } from './ui/feedback.js';
 import { mountToolbar } from './ui/toolbar.js';
+import { mountSelbar, SELBAR_H } from './ui/selbar.js';
 import { mountPalette } from './ui/palette-panel.js';
 import { mountLayers } from './ui/layers-panel.js';
 import { mountTopbar } from './ui/topbar.js';
@@ -59,6 +60,7 @@ function setColor(c) {
 
 function setTool(id) {
   if (!TOOLS[id] || id === state.toolId) return;
+  input.cancelStroke(); // a drag still in progress (pen down while switching) must not outlive its tool
   commitPending(getCtx);
   state.toolId = id;
   view.selection = selectionNow();
@@ -86,6 +88,16 @@ function makeHistory() {
 }
 session.history = makeHistory();
 
+function onAction(name) {
+  if (name.startsWith('tool:')) setTool(name.slice(5));
+  else if (name === 'mirror') setMirror(!state.mirror);
+  else {
+    if (name === 'blocked:locked') toast(TH.blocked.locked, 'warn');
+    else if (name === 'blocked:hidden') toast(TH.blocked.hidden, 'warn');
+    emit(name); // setTool/setMirror already emit their own event
+  }
+}
+
 const input = attachInput({
   workspaceEl: document.getElementById('workspace'),
   view,
@@ -93,16 +105,9 @@ const input = attachInput({
   getTool: () => TOOLS[state.toolId],
   getHistory: () => session.history,
   isActive: () => session.active,
+  isBlocked: () => modalOpen() || onboarding.isOpen(),
   settings,
-  onAction(name) {
-    if (name.startsWith('tool:')) setTool(name.slice(5));
-    else if (name === 'mirror') setMirror(!state.mirror);
-    else {
-      if (name === 'blocked:locked') toast(TH.blocked.locked, 'warn');
-      else if (name === 'blocked:hidden') toast(TH.blocked.hidden, 'warn');
-      emit(name); // setTool/setMirror already emit their own event
-    }
-  },
+  onAction,
 });
 
 const drawerEl = document.getElementById('drawer');
@@ -118,11 +123,32 @@ function relayout() {
   view.setInset(right, bottom);
 }
 window.addEventListener('resize', relayout);
+
+// Selection bar: a layout row under the workspace, shown while a selection exists. While it is
+// hidden the fitted canvas keeps that much room free, so showing it never moves or resizes the canvas.
+view.setReserveBottom(SELBAR_H);
+mountSelbarUi();
+function mountSelbarUi() {
+  const bar = mountSelbar(document.getElementById('selbar'), {
+    selectionApi,
+    getCtx,
+    syncView: () => input.syncView(),
+    notify: (name) => onAction(name),
+    setShown(on) {
+      document.body.classList.toggle('has-selbar', on);
+      view.setReserveBottom(on ? 0 : SELBAR_H);
+      relayout();
+      view.refreshSize(); // measure the new workspace height now, not on the next resize callback
+    },
+  });
+  view.onSelection = (sel) => bar.update(sel);
+}
 const onboarding = createOnboarding();
 // export / backup / restore are defined below (they need the store); the menu calls them lazily
 const menu = mountMenu({
   settings, applySettings,
   help: () => { onboarding.show(); emit('help'); },
+  fit: () => view.fit(),
   exportPng: () => exportDialog(),
   backup: () => doBackup(),
   restore: () => doRestore(),
@@ -316,6 +342,7 @@ async function openDoc(doc, { fresh = false } = {}) {
   session.history = makeHistory(); // fresh History per project, guard installed in makeHistory
   session.doc = doc;
   session.active = true;
+  input.resetGestures(); // nothing from the previous project may linger in the gesture machine
   state.mirror = false;
   view.mirror = false;
   setScreen('editor');
@@ -397,7 +424,7 @@ if (new URLSearchParams(location.search).get('test') === '1') {
   window.__ps = {
     get doc() { return session.doc; },
     get history() { return session.history; },
-    view, settings, state, sound, store, autosave, onboarding, home,
+    view, settings, state, sound, store, autosave, onboarding, home, input,
     get tool() { return state.toolId; },
     setTool, setColor, openProject, goHome, newProject, doBackup, doRestore,
   };
