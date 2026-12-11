@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/unit/",
+    "test": "node --test tests/unit/ && node tests/shot.mjs && node tests/pwa.mjs && node tests/e2e/run.mjs",
     "e2e": "node tests/e2e/run.mjs",
     "pwa": "node tests/pwa.mjs"
   },
