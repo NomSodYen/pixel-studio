@@ -841,8 +841,25 @@ async function charShots(label, launcher, contextOpts, file, tag) {
     return { n: btns.length, small: btns.filter((q) => q.w < 43.5 || q.h < 43.5).length, overlap: !(p.right <= cl || p.left >= cr || p.bottom <= ct || p.top >= cb), inView: p.right <= innerWidth && p.left >= 0, portrait: innerHeight > innerWidth };
   });
   check(`${tag}: direction pad has 8 buttons, all at least 44x44`, pad.n === 8 && pad.small === 0, JSON.stringify(pad));
-  check(`${tag}: the pad is inside the viewport and, in landscape, does not overlap the fitted canvas`, pad.inView && (pad.portrait || !pad.overlap), JSON.stringify(pad));
+  check(`${tag}: the pad is inside the viewport and does not overlap the fitted canvas`, pad.inView && !pad.overlap, JSON.stringify(pad));
   check(`${tag}: ▦ grid button stays hidden`, await page.evaluate(() => { const g = document.querySelector('#framestrip .grid-btn'); return !g || g.offsetParent === null; }));
+  // R11: on a LINKED frame no overlay panel covers the fitted canvas (banner + pad), buttons stay >= 44 px
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down_left/0'));
+  await page.waitForTimeout(200);
+  const ov = await page.evaluate(() => {
+    const rect = (e) => { const q = e.getBoundingClientRect(); return { l: q.left, t: q.top, r: q.right, b: q.bottom }; };
+    const c = document.getElementById('canvas').getBoundingClientRect();
+    const v = window.__ps.view.view, d = window.__ps.doc;
+    const cv = { l: c.left + v.panX, t: c.top + v.panY, r: c.left + v.panX + d.w * v.zoom, b: c.top + v.panY + d.h * v.zoom };
+    const hit = (a) => !(a.r <= cv.l || a.l >= cv.r || a.b <= cv.t || a.t >= cv.b);
+    const banner = document.querySelector('#anim-overlay .link-banner');
+    const btns = [...document.querySelectorAll('#anim-overlay .dirpad button, #anim-overlay .link-banner button')].map((b) => { const q = b.getBoundingClientRect(); return Math.min(q.width, q.height); });
+    return { bannerShown: banner.offsetParent !== null, padHit: hit(rect(document.querySelector('#anim-overlay .dirpad'))), bannerHit: hit(rect(banner)), minBtn: Math.min(...btns), zoom: v.zoom, canvas: cv, banner: rect(banner) };
+  });
+  console.log(`  ${tag}: linked frame zoom = ${ov.zoom}`);
+  check(`${tag}: linked frame shows the banner`, ov.bannerShown, JSON.stringify(ov));
+  check(`${tag}: neither the pad nor the banner covers the fitted canvas (linked frame)`, !ov.padHit && !ov.bannerHit, JSON.stringify(ov));
+  check(`${tag}: pad and banner buttons are at least 44 px, zoom is an integer (linked frame)`, ov.minBtn >= 43.5 && Number.isInteger(ov.zoom), JSON.stringify(ov));
   await shot(page, file);
   check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
   // back to an image doc: the strip disappears again and the fit is the release-1 fit

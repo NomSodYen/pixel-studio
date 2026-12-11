@@ -62,6 +62,10 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
 .dp-mark svg { width: 16px; height: 16px; display: block; }
 .dp-btn[aria-pressed="true"] .dp-mark { color: var(--bunker); }
 .link-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 232px - var(--inset-r, 0px)); padding: 4px 6px 4px 12px; background: var(--cloth); color: var(--chalk); font-size: 15px; line-height: 1.4; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); border-left: 4px solid var(--rune); }
+@media (orientation: portrait) {
+  /* the band is as tall as the pad: the banner fills the space left of it, centred, and may wrap */
+  .link-banner { left: 8px; right: calc(168px + var(--inset-r, 0px)); width: fit-content; max-width: none; margin: 0 auto; transform: none; }
+}
 .lb-btn { min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
 #framestrip { grid-area: frames; display: none; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
 body[data-kind="character"] #framestrip { display: flex; }

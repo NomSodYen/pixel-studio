@@ -128,6 +128,10 @@ const input = attachInput({
   onAction,
 });
 
+// Space the overlay panels need above the canvas. fitView already keeps a 24 px margin around the canvas,
+// so the band handed to the view is 24 px smaller: the canvas top still lands at or below the panels' bottom edge.
+const ANIM_BAND_PORTRAIT = 160 - 24; // 8 + pad (3x48 + 2x4 gaps = 152)
+const ANIM_BAND_LANDSCAPE = 60 - 24; // 8 + banner (52)
 const drawerEl = document.getElementById('drawer');
 const layersOpen = () => drawerEl.classList.contains('open');
 const portraitMQ = window.matchMedia('(orientation: portrait)');
@@ -138,7 +142,10 @@ function relayout() {
     if (portraitMQ.matches) bottom = drawerEl.offsetHeight;
     else right = view.workspace.getBoundingClientRect().right - (window.innerWidth - drawerEl.offsetWidth);
   }
-  view.setInset(right, bottom);
+  // Character docs keep a band free above the canvas for the direction pad and the linked banner on every
+  // frame (portrait: the pad's height, landscape: the banner's), so the canvas never jumps between frames.
+  const top = animLib.isCharacter(session.doc) ? (portraitMQ.matches ? ANIM_BAND_PORTRAIT : ANIM_BAND_LANDSCAPE) : 0;
+  view.setInset(right, bottom, top);
   document.getElementById('anim-overlay').style.setProperty('--inset-r', `${right}px`); // the direction pad steps left of the layers drawer
 }
 window.addEventListener('resize', relayout);
@@ -235,7 +242,7 @@ document.addEventListener('ps-action', (e) => {
 });
 // registered after the layers panel so the drawer has re-rendered before we measure it
 document.addEventListener('ps-action', (e) => {
-  if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer' || e.detail === 'banner') relayout();
+  if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer' || e.detail === 'banner' || e.detail === 'project-open') relayout();
 });
 
 let pal = { colors: ['#000000', '#ffffff'], ramps: [] };
