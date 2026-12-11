@@ -266,3 +266,77 @@ test('flatten: semi-transparent source over semi-transparent backdrop', () => {
   assert.equal(g, 0);
   assert.ok(Math.abs(b - 85) <= 1, `b=${b}`);
 });
+
+// ---- frame-aware history (release 2a, task 2) ----
+import { createCharacter, setFrame, ownCel, peekCel, setCelData } from '../../js/core/anim.js';
+
+test('undo jumps back to the frame the stroke was drawn on', () => {
+  const d = createCharacter({});
+  const h = new History();
+  h.push(stroke(d, RED, [[3, 4]]));
+  assert.equal(h.undoStack[0].frame, 'idle/down/0');
+  setFrame(d, 'walk/up/2');
+  assert.ok(h.undo(d));
+  assert.equal(d.frame, 'idle/down/0');
+  assert.equal(ownCel(d.layers[0], 'idle/down/0').get(3, 4), 0);
+  assert.ok(h.redo(d));
+  assert.equal(d.frame, 'idle/down/0');
+  assert.equal(ownCel(d.layers[0], 'idle/down/0').get(3, 4), RED);
+});
+
+test('StrokeBuffer keeps writing into the frame it started on', () => {
+  const d = createCharacter({});
+  const sb = new StrokeBuffer(d.layers[0]);
+  sb.set(1, 1, RED);
+  setFrame(d, 'walk/up/2');
+  sb.set(2, 2, RED);
+  assert.equal(peekCel(d.layers[0], 'idle/down/0').get(2, 2), RED);
+  assert.equal(peekCel(d.layers[0], 'walk/up/2'), null);
+  const p = sb.toPatch();
+  assert.equal(p.frame, 'idle/down/0');
+  assert.equal(p.idx.length, 2);
+});
+
+test('image-doc patches carry frame null', () => {
+  const d = createDoc({ w: 4, h: 4 });
+  assert.equal(stroke(d, RED, [[0, 0]]).frame, null);
+});
+
+test('cels patch undoes and redoes cels, sheet and frame', () => {
+  const d = createCharacter({});
+  const L = d.layers[0];
+  const a = 'idle/down/0', b = 'walk/right/1';
+  const dataA = new Uint32Array(32 * 32); dataA[5] = RED;
+  const dataB = new Uint32Array(32 * 32); dataB[9] = BLUE;
+  setCelData(L, a, dataA);
+  const beforeA = Uint32Array.from(dataA);
+  const sheetBefore = { dirMode: d.sheet.dirMode, unlinked: [...d.sheet.unlinked] };
+  // mutate by hand
+  setCelData(L, a, null);
+  setCelData(L, b, dataB);
+  d.sheet.dirMode = 'all8';
+  d.sheet.unlinked = ['left'];
+  setFrame(d, b);
+  const h = new History();
+  h.push({
+    type: 'cels',
+    changes: [
+      { layerId: L.id, frame: a, before: beforeA, after: null },
+      { layerId: L.id, frame: b, before: null, after: dataB },
+    ],
+    frameBefore: a, frameAfter: b,
+    sheetBefore, sheetAfter: { dirMode: 'all8', unlinked: ['left'] },
+  });
+  assert.ok(h.undo(d));
+  assert.deepEqual([...peekCel(L, a).data], [...beforeA]);
+  assert.equal(peekCel(L, b), null);
+  assert.equal(d.sheet.dirMode, 'mirror');
+  assert.deepEqual(d.sheet.unlinked, []);
+  assert.equal(d.frame, a);
+  assert.ok(h.redo(d));
+  assert.equal(peekCel(L, a), null);
+  assert.equal(peekCel(L, b).data[9], BLUE);
+  assert.equal(d.sheet.dirMode, 'all8');
+  assert.deepEqual(d.sheet.unlinked, ['left']);
+  assert.equal(d.frame, b);
+});

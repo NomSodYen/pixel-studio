@@ -313,3 +313,58 @@ test('eraser blocked on locked layer; picker ignores hidden layer', () => {
   setLayerProp(doc, 0, 'locked', true);
   assert.deepEqual(TOOLS.eraser.down(ctx, 1, 1), { blocked: 'locked' });
 });
+
+// ---- linked frames are read-only (release 2a, task 2) ----
+import { createCharacter, setFrame, peekCel } from '../../js/core/anim.js';
+
+function charSetup() {
+  const doc = createCharacter({});
+  const history = new History();
+  const picked = [];
+  const ctx = { doc, history, color: RED, mirror: false, filled: false, setColor: (c) => picked.push(c) };
+  return { doc, history, ctx, picked };
+}
+
+test('linked frame blocks every drawing tool', () => {
+  const { doc, history, ctx, picked } = charSetup();
+  const L = doc.layers[0];
+  setFrame(doc, 'idle/right/0');
+  L.cels.get('idle/right/0') || L.img; // create own cel on the source frame
+  L.img.set(4, 4, BLUE);
+  setFrame(doc, 'idle/left/0');
+  assert.equal(L.readOnly, true);
+  for (const id of ['pen', 'eraser', 'fill', 'rect']) {
+    assert.deepEqual(TOOLS[id].down(ctx, 4, 4), { blocked: 'linked' }, id);
+    TOOLS[id].move(ctx, 5, 5); TOOLS[id].up(ctx);
+  }
+  selectionApi.clearSelection(ctx);
+  TOOLS.select.down(ctx, 0, 0); TOOLS.select.move(ctx, 8, 8); TOOLS.select.up(ctx, 8, 8);
+  assert.deepEqual(TOOLS.select.down(ctx, 2, 2), { blocked: 'linked' });
+  assert.deepEqual(selectionApi.deleteSelection(ctx), { blocked: 'linked' });
+  assert.equal(history.undoStack.length, 0);
+  assert.equal(peekCel(L, 'idle/left/0'), null);
+  assert.equal(L.cels.get('idle/right/0').get(4, 4), BLUE);
+  // picker still sees the mirrored colour (x 4 -> 27)
+  TOOLS.picker.down(ctx, 27, 4); TOOLS.picker.up();
+  assert.deepEqual(picked, [BLUE]);
+  selectionApi.clearSelection(ctx);
+});
+
+test('a committed move stays on the frame it was lifted from', () => {
+  const { doc, history, ctx } = charSetup();
+  const L = doc.layers[0];
+  selectionApi.clearSelection(ctx);
+  L.img.set(2, 2, RED);
+  TOOLS.select.down(ctx, 0, 0); TOOLS.select.move(ctx, 4, 4); TOOLS.select.up(ctx, 4, 4);
+  TOOLS.select.down(ctx, 2, 2); TOOLS.select.move(ctx, 6, 6); // drag by (4,4)
+  assert.equal(selectionApi.isFloating(), true);
+  selectionApi.commitSelection(ctx);
+  setFrame(doc, 'walk/down/0');
+  const a = peekCel(L, 'idle/down/0');
+  assert.equal(a.get(6, 6), RED);
+  assert.equal(a.get(2, 2), 0);
+  assert.equal(L.img.get(6, 6), 0);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(history.undoStack[0].frame, 'idle/down/0');
+  selectionApi.clearSelection(ctx);
+});

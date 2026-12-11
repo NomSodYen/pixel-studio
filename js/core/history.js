@@ -1,31 +1,34 @@
 // Undo/redo: pixel stroke recording and a patch history. No DOM, no deps.
 import { clampActive } from './doc.js';
+import { setFrame, ownCel, setCelData } from './anim.js';
 
 export class StrokeBuffer {
   constructor(layer) {
     this.layer = layer;
+    this.img = layer.img; // taken once: later frame changes must not redirect the stroke
+    this.frame = layer.frameKey ?? null;
     this.before = new Map(); // pixel index -> first 'before' value
   }
   set(x, y, c) {
-    const img = this.layer.img;
+    const img = this.img;
     if (!img.inBounds(x, y)) return;
     const i = y * img.w + x;
     if (!this.before.has(i)) this.before.set(i, img.data[i]);
     img.data[i] = c;
   }
   revert() {
-    const d = this.layer.img.data;
+    const d = this.img.data;
     for (const [i, v] of this.before) d[i] = v;
     this.before.clear();
   }
   get changed() {
-    const d = this.layer.img.data;
+    const d = this.img.data;
     let n = 0;
     for (const [i, v] of this.before) if (d[i] !== v) n++;
     return n;
   }
   toPatch() {
-    const d = this.layer.img.data;
+    const d = this.img.data;
     const idx = [];
     for (const [i, v] of this.before) if (d[i] !== v) idx.push(i);
     if (!idx.length) return null;
@@ -33,7 +36,7 @@ export class StrokeBuffer {
     const before = new Uint32Array(idx.length);
     const after = new Uint32Array(idx.length);
     idx.forEach((i, k) => { before[k] = this.before.get(i); after[k] = d[i]; });
-    return { type: 'pixels', layerId: this.layer.id, idx: Uint32Array.from(idx), before, after };
+    return { type: 'pixels', layerId: this.layer.id, frame: this.frame, idx: Uint32Array.from(idx), before, after };
   }
 }
 
@@ -44,8 +47,22 @@ function apply(patch, doc, forward) {
       const layer = doc.layers.find((l) => l.id === patch.layerId);
       if (!layer) return false; // layer gone: nothing to change
       const vals = forward ? patch.after : patch.before;
-      const d = layer.img.data;
+      if (patch.frame) setFrame(doc, patch.frame);
+      const d = (patch.frame ? ownCel(layer, patch.frame) : layer.img).data;
       for (let k = 0; k < patch.idx.length; k++) d[patch.idx[k]] = vals[k];
+      return true;
+    }
+    case 'cels': {
+      for (const c of patch.changes) {
+        const layer = doc.layers.find((l) => l.id === c.layerId);
+        if (layer) setCelData(layer, c.frame, forward ? c.after : c.before);
+      }
+      const sheet = forward ? patch.sheetAfter : patch.sheetBefore;
+      if (sheet) {
+        doc.sheet.dirMode = sheet.dirMode;
+        doc.sheet.unlinked = [...sheet.unlinked];
+      }
+      setFrame(doc, forward ? patch.frameAfter : patch.frameBefore);
       return true;
     }
     case 'layer-add':

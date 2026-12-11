@@ -95,6 +95,7 @@ function onAction(name) {
   else {
     if (name === 'blocked:locked') toast(TH.blocked.locked, 'warn');
     else if (name === 'blocked:hidden') toast(TH.blocked.hidden, 'warn');
+    else if (name === 'blocked:linked') toast(TH.blocked.linked, 'warn');
     emit(name); // setTool/setMirror already emit their own event
   }
 }

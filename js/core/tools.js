@@ -13,6 +13,7 @@ const preview = (ctx, pts) => { if (ctx.onPreview) ctx.onPreview(pts); };
 
 function blockedReason(layer) {
   if (!layer) return 'hidden';
+  if (layer.readOnly) return 'linked';
   if (layer.locked) return 'locked';
   if (!layer.visible) return 'hidden';
   return null;
