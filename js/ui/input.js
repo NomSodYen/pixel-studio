@@ -12,6 +12,11 @@ export function commitPending(getCtx) {
   selectionApi.commitSelection(getCtx());
 }
 
+const clampZoom = (z) => Math.min(64, Math.max(1, z));
+export const zoomIn = (z) => clampZoom(Math.max(z + 1, Math.round(z * 1.25)));
+export const zoomOut = (z) => clampZoom(Math.min(z - 1, Math.round(z / 1.25)));
+const WHEEL_STEP = 80; // normalized wheel units per zoom step
+
 export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAction, settings }) {
   const gm = new GestureMachine({ fingerDraw: !!settings.fingerDraw });
   const stab = new Stabilizer(settings.stabilizer ?? 2);
@@ -20,6 +25,9 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
 
   let stroke = null; // { tool, last: [px,py] | null, freehand }
   let pinchStartZoom = 1;
+  let curEvent = { id: null, type: 'mouse' }; // the pointer event being fed right now
+  let wheelAcc = 0;
+  let lastWheelT = 0;
 
   const syncView = () => {
     view.selection = selectionApi.getSelection();
@@ -35,6 +43,7 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
   };
 
   function undoRedo(kind) {
+    if (stroke) return; // never rewrite history under an active stroke
     const doc = getCtx().doc;
     if (kind === 'undo') history.undo(doc); else history.redo(doc);
     syncView();
@@ -46,7 +55,8 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
     switch (a.kind) {
       case 'stroke-start': {
         const tool = getTool();
-        stab.alpha = 1 / (1 + (settings.stabilizer ?? 2));
+        // mouse is already precise: stabilizer only for pen/finger
+        stab.alpha = curEvent.type === 'mouse' ? 1 : 1 / (1 + (settings.stabilizer ?? 2));
         stab.reset();
         const freehand = FREEHAND.has(tool.id);
         const [sx, sy] = freehand ? stab.push(a.x, a.y) : [a.x, a.y];
@@ -56,7 +66,7 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
           stroke = null;
           notify('blocked:' + res.blocked);
         } else {
-          stroke = { tool, last: p, freehand };
+          stroke = { tool, last: p, freehand, pid: curEvent.id };
         }
         syncView();
         break;
@@ -75,7 +85,9 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
         if (!stroke) break;
         const s = stroke;
         stroke = null;
-        s.tool.up(ctx, s.last[0], s.last[1]);
+        // freehand: finish at the RAW lift point, not the lagging stabilized one
+        const end = s.freehand ? toPixel(a.x, a.y) : s.last;
+        s.tool.up(ctx, end[0], end[1]);
         syncView();
         break;
       }
@@ -110,6 +122,7 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
     gm.fingerDraw = !!settings.fingerDraw;
     const r = rectOf();
     const ev = { type, id: e.pointerId, pointerType: e.pointerType || 'mouse', x: e.clientX - r.left, y: e.clientY - r.top, button: e.button, t: e.timeStamp };
+    curEvent = { id: ev.id, type: ev.pointerType };
     for (const a of gm.handle(ev)) apply(a);
   }
 
@@ -124,17 +137,29 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
     else feed('move', e);
   });
   const end = (type) => (e) => {
-    try { workspaceEl.releasePointerCapture(e.pointerId); } catch { /* already released */ }
     feed(type, e);
+    try { workspaceEl.releasePointerCapture(e.pointerId); } catch { /* already released */ }
   };
   workspaceEl.addEventListener('pointerup', end('up'));
   workspaceEl.addEventListener('pointercancel', end('cancel'));
+  // pen left the window / capture stolen: the pointerup never comes, so cancel the stroke
+  workspaceEl.addEventListener('lostpointercapture', (e) => {
+    if (stroke && stroke.pid === e.pointerId) feed('cancel', e);
+  });
 
   workspaceEl.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = rectOf();
-    const dir = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
-    if (dir) view.zoomAt(view.view.zoom + dir, e.clientX - r.left, e.clientY - r.top);
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1;
+    const d = -e.deltaY * unit;
+    if (e.timeStamp - lastWheelT > 300 || Math.sign(d) !== Math.sign(wheelAcc)) wheelAcc = 0; // new gesture
+    lastWheelT = e.timeStamp;
+    wheelAcc += d;
+    while (Math.abs(wheelAcc) >= WHEEL_STEP) {
+      const z = view.view.zoom;
+      view.zoomAt(wheelAcc > 0 ? zoomIn(z) : zoomOut(z), e.clientX - r.left, e.clientY - r.top);
+      wheelAcc -= Math.sign(wheelAcc) * WHEEL_STEP;
+    }
   }, { passive: false });
 
   // iOS pinch/double-tap/context menu must not hijack the editor
@@ -167,8 +192,8 @@ export function attachInput({ workspaceEl, view, getCtx, getTool, history, onAct
     const lower = key.toLowerCase();
     if (TOOL_KEYS[lower]) notify('tool:' + TOOL_KEYS[lower]);
     else if (lower === 'h') notify('mirror');
-    else if (key === '+' || key === '=') view.zoomAt(view.view.zoom + 1, cx, cy);
-    else if (key === '-' || key === '_') view.zoomAt(view.view.zoom - 1, cx, cy);
+    else if (key === '+' || key === '=') view.zoomAt(zoomIn(view.view.zoom), cx, cy);
+    else if (key === '-' || key === '_') view.zoomAt(zoomOut(view.view.zoom), cx, cy);
     else if (key === '0') view.fit();
     else if (key === 'Delete' || key === 'Backspace') {
       const res = selectionApi.deleteSelection(getCtx());

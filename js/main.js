@@ -62,7 +62,7 @@ attachInput({
   onAction(name) {
     if (name.startsWith('tool:')) setTool(name.slice(5));
     else if (name === 'mirror') setMirror(!state.mirror);
-    emit(name);
+    else emit(name); // setTool/setMirror already emit their own event
   },
 });
 

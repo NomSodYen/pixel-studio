@@ -49,6 +49,28 @@ async function twoFingerTap(page) {
   });
 }
 
+
+// One synthetic pen event at canvas pixel centre (px,py) (type: pointerdown/move/up/cancel, lostpointercapture).
+async function pen(page, type, [px, py], id = 7) {
+  await page.evaluate(([type, px, py, id]) => {
+    const ws = document.getElementById('workspace'), r = ws.getBoundingClientRect(), v = window.__ps.view.view;
+    ws.dispatchEvent(new PointerEvent(type, {
+      pointerId: id, pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true,
+      buttons: type === 'pointerup' || type === 'pointercancel' || type === 'lostpointercapture' ? 0 : 1, button: type === 'pointermove' ? -1 : 0, pressure: 0.5,
+      clientX: r.left + v.panX + (px + 0.5) * v.zoom, clientY: r.top + v.panY + (py + 0.5) * v.zoom,
+    }));
+  }, [type, px, py, id]);
+}
+const reset = (page) => page.evaluate(() => {
+  const L = window.__ps.doc.layers[0]; L.img.data.fill(0); window.__ps.history.clear(); window.__ps.view.fit(); window.__ps.view.markDirty();
+});
+const px = (page, x, y) => page.evaluate(([x, y]) => (window.__ps.doc.layers[0].img.get(x, y) >>> 24) !== 0, [x, y]);
+const wheel = (page, deltaY, n = 1, deltaMode = 0) => page.evaluate(([deltaY, n, deltaMode]) => {
+  const ws = document.getElementById('workspace'), r = ws.getBoundingClientRect();
+  for (let i = 0; i < n; i++) ws.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+}, [deltaY, n, deltaMode]);
+const zoomOf = (page) => page.evaluate(() => window.__ps.view.view.zoom);
+
 const count = (page) => page.evaluate(() => window.__ps.doc.layers[window.__ps.doc.active].img.data.reduce((n, c) => n + ((c >>> 24) !== 0 ? 1 : 0), 0));
 
 async function run(name, launcher, contextOpts, file) {
@@ -106,10 +128,9 @@ async function run(name, launcher, contextOpts, file) {
   const z0 = await page.evaluate(() => window.__ps.view.view.zoom);
   await page.keyboard.press('+');
   const z1 = await page.evaluate(() => window.__ps.view.view.zoom);
-  check('+ zooms in by an integer', z1 === z0 + 1, `${z0}->${z1}`);
+  check('+ zooms in by an integer step', Number.isInteger(z1) && z1 > z0 && z1 <= 64, `${z0}->${z1}`);
   await page.keyboard.press('-');
-  await page.keyboard.press('-');
-  check('- zooms out', (await page.evaluate(() => window.__ps.view.view.zoom)) === z0 - 1);
+  check('- zooms back out', (await page.evaluate(() => window.__ps.view.view.zoom)) === z0);
   await page.keyboard.press('0');
   const f = await page.evaluate(() => window.__ps.view.view);
   check('0 refits', f.zoom === z0 && f.panX === info.panX && f.panY === info.panY);
@@ -141,6 +162,57 @@ async function run(name, launcher, contextOpts, file) {
   await page.keyboard.press('Escape');
   check('Escape clears selection', (await page.evaluate(() => window.__ps.view.selection)) === null);
   await page.keyboard.press('b');
+
+
+  // ---- fix round 1 ----
+  await page.keyboard.press('b');
+  await reset(page);
+  await pen(page, 'pointerdown', [10, 10]); await pen(page, 'pointerup', [10, 10]);
+  check('single tap paints exactly 1 pixel at the tap', (await count(page)) === 1 && (await px(page, 10, 10)));
+  await reset(page);
+  await pen(page, 'pointerdown', [4, 20]);
+  for (let x = 5; x <= 20; x++) await pen(page, 'pointermove', [x, 20]);
+  await pen(page, 'pointerup', [20, 20]);
+  check('stroke includes the lift-point pixel', await px(page, 20, 20));
+  await reset(page);
+  await pen(page, 'pointerdown', [5, 5]); await pen(page, 'pointermove', [9, 5]); await pen(page, 'pointercancel', [9, 5]);
+  check('pointercancel leaves 0 pixels and no undo', (await count(page)) === 0 && !(await page.evaluate(() => window.__ps.history.canUndo)));
+  await pen(page, 'pointerdown', [5, 5]); await pen(page, 'pointerup', [5, 5]);
+  check('pen works after a cancel', await px(page, 5, 5));
+  await reset(page);
+  await pen(page, 'pointerdown', [3, 3]); await pen(page, 'pointerup', [3, 3]);
+  await pen(page, 'pointerdown', [8, 8]); await pen(page, 'pointermove', [12, 8]);
+  await page.keyboard.press('Control+z');
+  await pen(page, 'pointerup', [12, 8]);
+  check('Ctrl+Z during a stroke does nothing', (await page.evaluate(() => window.__ps.history.undoStack.length)) === 2 && (await px(page, 3, 3)) && (await px(page, 12, 8)));
+  await reset(page);
+  await page.evaluate(() => window.__ps.view.zoomAt(20, 0, 0));
+  await wheel(page, -100);
+  check('one wheel notch at zoom 20 -> 25', (await zoomOf(page)) === 25, `zoom=${await zoomOf(page)}`);
+  await page.evaluate(() => window.__ps.view.zoomAt(20, 0, 0));
+  await page.waitForTimeout(350);
+  await wheel(page, -8, 10);
+  check('10 tiny wheel deltas = exactly one step', (await zoomOf(page)) === 25, `zoom=${await zoomOf(page)}`);
+  await page.evaluate(() => window.__ps.view.zoomAt(20, 0, 0));
+  await page.waitForTimeout(350);
+  await wheel(page, -3, 1, 1);
+  check('deltaMode lines (-3 lines = 48) is below one step', (await zoomOf(page)) === 20, `zoom=${await zoomOf(page)}`);
+  await page.waitForTimeout(350);
+  await wheel(page, -6, 1, 1);
+  check('deltaMode lines (-6 lines = 96) is one step', (await zoomOf(page)) === 25, `zoom=${await zoomOf(page)}`);
+  await reset(page);
+  await pen(page, 'pointerdown', [5, 5]); await pen(page, 'pointermove', [9, 5]); await pen(page, 'lostpointercapture', [9, 5]);
+  check('lostpointercapture cancels the stroke', (await count(page)) === 0);
+  await pen(page, 'pointerdown', [6, 6]); await pen(page, 'pointerup', [6, 6]);
+  check('pen works after lostpointercapture', await px(page, 6, 6));
+  await page.evaluate(() => { window.__actions.length = 0; });
+  await page.keyboard.press('e');
+  check('ps-action fires once per tool key', (await page.evaluate(() => window.__actions.filter((a) => a === 'tool:eraser').length)) === 1);
+  await page.keyboard.press('b');
+  await page.evaluate(() => { window.__actions.length = 0; });
+  await page.keyboard.press('h');
+  check('ps-action fires once for mirror', (await page.evaluate(() => window.__actions.filter((a) => a === 'mirror').length)) === 1);
+  await page.keyboard.press('h');
 
   check('no console/page errors', errors.length === 0, errors.join(' | '));
   if (errors.length) console.log(errors.join('\n'));
