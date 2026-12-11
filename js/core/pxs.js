@@ -170,6 +170,8 @@ export function characterFromMeta(meta, cels) {
 }
 
 function objectToCharacter(o) {
+  if (o.kind !== 'character') throw new PxsError(E.newer);
+  if (o.w !== SHEET.frame || o.h !== SHEET.frame) throw new PxsError(E.size);
   const cels = new Map();
   const layers = Array.isArray(o.layers) ? o.layers : [];
   const metaLayers = layers.map((L) => {

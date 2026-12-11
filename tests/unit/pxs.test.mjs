@@ -299,3 +299,18 @@ test('characterFromMeta(characterMeta(doc), cels) rebuilds the same doc', () => 
   for (const k of frameKeys('human')) assert.deepEqual([...frameImage(back, k).data], [...frameImage(doc, k).data]);
   throwsMsg(() => characterFromMeta(meta, new Map([['nolayer|idle/down/0', new Uint32Array(1024)]])), TH.pxs.badData);
 });
+
+test('kind and size are checked before any cel is decoded', () => {
+  const base = () => JSON.parse(serializeDoc(sampleChar()));
+  let o = base(); o.kind = 'piece';
+  o.layers.forEach((L) => { for (const k of Object.keys(L.cels)) L.cels[k] = '!!garbage!!'; });
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.newer);
+  o = base(); o.kind = 'piece';
+  o.layers.forEach((L) => { delete L.cels; });
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.newer);
+  o = base(); o.kind = 'future'; delete o.sheet;
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.newer);
+  o = base(); o.w = 31;
+  o.layers[0].cels['idle/down/0'] = '!!garbage!!';
+  throwsMsg(() => parseDoc(JSON.stringify(o)), TH.pxs.size);
+});
