@@ -21,6 +21,7 @@ export class CanvasView {
     this.tileGrid = 0; // 0 | 8 | 16
     this.mirror = false;
     this.selection = null; // null | {x,y,w,h}
+    this.inset = { right: 0, bottom: 0 }; // workspace area covered by the layers drawer/sheet
     this.cssW = 0;
     this.cssH = 0;
     this.dpr = 1;
@@ -58,9 +59,26 @@ export class CanvasView {
 
   fit() {
     if (!this.doc || !this.cssW) return;
-    this.view = fitView(this.doc.w, this.doc.h, this.cssW, this.cssH);
+    this.view = fitView(this.doc.w, this.doc.h, this.cssW - this.inset.right, this.cssH - this.inset.bottom);
     this._autoFit = true;
     this._dirty = true;
+  }
+
+  // The drawer/sheet covers `right`/`bottom` px of the workspace. Auto-fit views refit to the
+  // visible rest; a manual view is panned just enough to bring the canvas (or as much as fits) into it.
+  setInset(right, bottom) {
+    this.inset = { right: Math.max(0, right), bottom: Math.max(0, bottom) };
+    if (!this.doc || !this.cssW) return;
+    if (this._autoFit) { this.fit(); return; }
+    if (!this.inset.right && !this.inset.bottom) return;
+    const aw = this.cssW - this.inset.right, ah = this.cssH - this.inset.bottom;
+    const dw = this.doc.w * this.view.zoom, dh = this.doc.h * this.view.zoom;
+    const place = (pan, d, a) => (d <= a ? Math.min(Math.max(pan, 0), a - d) : Math.min(Math.max(pan, a - d), 0));
+    const panX = place(this.view.panX, dw, aw), panY = place(this.view.panY, dh, ah);
+    if (panX !== this.view.panX || panY !== this.view.panY) {
+      this.view = { ...this.view, panX, panY };
+      this._dirty = true;
+    }
   }
 
   zoomAt(newZoom, cx, cy) {

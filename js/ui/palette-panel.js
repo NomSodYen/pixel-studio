@@ -29,14 +29,14 @@ export function mountPalette(root, api, gamePalette) {
   const swatch = el('div', { class: 'pot-swatch', 'aria-label': TH.palette.current, role: 'img' });
   const steps = el('div', { class: 'pot-ramp', role: 'group', 'aria-label': TH.palette.shade });
   const pot = el('div', { class: 'pot' }, swatch, steps);
-  const strip = el('div', { class: 'strip', role: 'listbox', 'aria-label': 'palette' });
+  const strip = el('div', { class: 'strip', role: 'listbox', 'aria-label': TH.palette.label });
   const fileIn = el('input', { type: 'color', class: 'color-input', tabindex: '-1', 'aria-hidden': 'true' });
   const add = el('button', { class: 'plus', type: 'button', 'aria-label': TH.palette.add }, icon('plus'));
   root.append(pot, strip, add, fileIn);
 
   const swatchBtn = (hex) => {
     const c = hexToColor(hex);
-    const b = el('button', { class: 'sw', type: 'button', 'data-hex': hex, 'aria-label': hex, role: 'option', style: `background:${hex}` });
+    const b = el('button', { class: 'sw', type: 'button', 'data-hex': hex, 'aria-label': hex, role: 'option' }, el('i', { style: `background:${hex}` }));
     b._c = c;
     return b;
   };

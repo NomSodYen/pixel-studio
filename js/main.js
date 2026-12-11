@@ -91,6 +91,17 @@ const input = attachInput({
 
 const drawerEl = document.getElementById('drawer');
 const layersOpen = () => drawerEl.classList.contains('open');
+const portraitMQ = window.matchMedia('(orientation: portrait)');
+// Keep the canvas inside the part of the workspace the layers drawer/sheet does not cover.
+function relayout() {
+  let right = 0, bottom = 0;
+  if (layersOpen()) {
+    if (portraitMQ.matches) bottom = drawerEl.offsetHeight;
+    else right = view.workspace.getBoundingClientRect().right - (window.innerWidth - drawerEl.offsetWidth);
+  }
+  view.setInset(right, bottom);
+}
+window.addEventListener('resize', relayout);
 const menu = mountMenu({ settings, applySettings, help: () => { toast(TH.menu.helpSoon); emit('help'); } });
 const chrome = {
   doc, history, view, state, settings,
@@ -110,6 +121,10 @@ const chrome = {
 mountToolbar(document.getElementById('toolbar'), chrome);
 mountTopbar(document.getElementById('topbar'), chrome);
 mountLayers(drawerEl, chrome);
+// registered after the layers panel so the drawer has re-rendered before we measure it
+document.addEventListener('ps-action', (e) => {
+  if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer') relayout();
+});
 
 let pal = { colors: ['#000000', '#ffffff'], ramps: [] };
 try {

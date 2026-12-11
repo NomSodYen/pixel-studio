@@ -223,6 +223,24 @@ async function run(name, launcher, contextOpts, file, tag) {
 
 const swatch = (page, i) => page.locator('.strip .sw').nth(i).click();
 const layerCount = (page) => page.evaluate(() => window.__ps.doc.layers.length);
+// canvas on-screen rect vs the workspace area not covered by the drawer/sheet: per axis the canvas must
+// lie inside it, or (when bigger) cover it.
+async function expectInside(page, label) {
+  const r = await page.evaluate(() => {
+    const ws = document.getElementById('workspace').getBoundingClientRect();
+    const d = document.getElementById('drawer');
+    const v = window.__ps.view.view, doc = window.__ps.doc;
+    const open = d.classList.contains('open');
+    const dr = d.getBoundingClientRect();
+    const portrait = matchMedia('(orientation: portrait)').matches;
+    const vis = { l: ws.left, t: ws.top, r: ws.right, b: ws.bottom };
+    if (open) { if (portrait) vis.b = Math.min(vis.b, dr.top); else vis.r = Math.min(vis.r, dr.left); }
+    const c = { l: ws.left + v.panX, t: ws.top + v.panY, r: ws.left + v.panX + doc.w * v.zoom, b: ws.top + v.panY + doc.h * v.zoom };
+    const axis = (cl, cr, vl, vr) => (cl >= vl - 1 && cr <= vr + 1) || (cl <= vl + 1 && cr >= vr - 1);
+    return { ok: axis(c.l, c.r, vis.l, vis.r) && axis(c.t, c.b, vis.t, vis.b), c, vis, open, portrait };
+  });
+  check(label, r.ok && r.open, JSON.stringify(r));
+}
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name) });
 
 // Task 7b: editor chrome. Scripted checks + screenshots.
@@ -232,7 +250,7 @@ async function chrome7b(page, tag, errors) {
   await reset(page);
   await page.evaluate(() => { window.__ps.doc.layers.length = 1; window.__ps.doc.active = 0; });
   check('toolbar has 7 tiles', (await page.locator('#toolbar .tile').count()) === 7);
-  check('top-bar buttons >= 44px', await page.evaluate(() => [...document.querySelectorAll('#topbar .tbtn, #toolbar .tile, .plus')].every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })));
+  check('touch targets >= 44px (top bar, tiles, +, ramp steps, swatches)', await page.evaluate(() => [...document.querySelectorAll('#topbar .tbtn, #toolbar .tile, .plus, .pot .step, .strip .sw, .ibtn')].every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })));
   await page.locator('[data-tool="fill"]').click();
   check('tapping the ถังสี tile selects fill', (await page.evaluate(() => window.__ps.tool)) === 'fill');
   check('fill tile is marked active', await page.locator('[data-tool="fill"].active').count() === 1);
@@ -260,9 +278,10 @@ async function chrome7b(page, tag, errors) {
   const potHex = await page.evaluate(() => getComputedStyle(document.querySelector('.pot-swatch')).backgroundColor);
   const potCur = await page.evaluate(() => document.querySelectorAll('.pot-ramp .step.current').length);
   check('paint pot shows 5 steps and marks the current one', (await page.locator('.pot-ramp .step').count()) === 5 && potCur === 1, potHex);
+  const cBefore = await page.evaluate(() => window.__ps.state.color);
   await page.locator('.pot-ramp .step').nth(3).click();
   const c3 = await page.evaluate(() => window.__ps.state.color);
-  check('tapping a ramp step picks that shade', c3 !== (await page.evaluate(() => 0)) && (await page.locator('.pot-ramp .step.current').count()) === 1 && (await page.locator('.pot-ramp .step').nth(3).getAttribute('class')).includes('current'));
+  check('tapping a ramp step picks that shade', c3 !== cBefore && (await page.locator('.pot-ramp .step.current').count()) === 1 && (await page.locator('.pot-ramp .step').nth(3).getAttribute('class')).includes('current'));
   await swatch(page, 34);
   await page.waitForTimeout(250);
   await page.locator('#workspace').hover({ position: { x: 5, y: 5 } });
@@ -281,6 +300,8 @@ async function chrome7b(page, tag, errors) {
   await page.locator('#btn-layers').click();
   await page.waitForTimeout(250);
   check('layers drawer opens', await page.locator('#drawer.open').count() === 1);
+  await page.waitForTimeout(250);
+  await expectInside(page, 'canvas inside visible area with drawer open (1 layer)');
   check('one layer row, delete disabled', (await page.locator('.layer-row').count()) === 1 && (await page.locator('.lbtn.del').isDisabled()));
   await page.locator('.lbtn.add').click();
   check('add layer -> 2 layers, new one active', (await layerCount(page)) === 2 && (await page.evaluate(() => window.__ps.doc.active)) === 1);
@@ -303,8 +324,13 @@ async function chrome7b(page, tag, errors) {
   check('undo restores opacity', (await page.evaluate(() => window.__ps.doc.layers[1].opacity)) === 1);
   await page.locator('#btn-redo').click();
   // eye / lock
+  const L1 = (page, key) => page.evaluate((k) => window.__ps.doc.layers[1][k], key);
   await page.locator('.layer-row').first().locator('.eye').click();
-  check('eye hides the layer (undoable)', (await page.evaluate(() => window.__ps.doc.layers[1].visible)) === false);
+  check('eye hides the layer', (await L1(page, 'visible')) === false);
+  await page.locator('#btn-undo').click();
+  check('undo of eye shows the layer again', (await L1(page, 'visible')) === true);
+  await page.locator('#btn-redo').click();
+  check('redo hides it again', (await L1(page, 'visible')) === false);
   await penStroke(page, [[3, 3], [6, 3]]);
   check('blocked on hidden layer shows a toast', (await page.locator('.toast').count()) === 1, await page.locator('.toast').first().textContent());
   await page.locator('.layer-row').first().locator('.eye').click();
@@ -313,21 +339,59 @@ async function chrome7b(page, tag, errors) {
   await page.locator('.layer-row').first().locator('.lname').click();
   await page.locator('.name-edit').fill('หมวก');
   await page.keyboard.press('Enter');
-  check('inline rename works', (await page.evaluate(() => window.__ps.doc.layers[1].name)) === 'หมวก');
+  check('inline rename works', (await L1(page, 'name')) === 'หมวก');
+  await page.locator('#btn-undo').click();
+  check('undo of layer rename restores the old name', (await L1(page, 'name')) === 'เลเยอร์ 2');
+  await page.locator('#btn-redo').click();
+  check('redo renames again', (await L1(page, 'name')) === 'หมวก');
+  // lock
+  await page.locator('.layer-row').first().locator('.lock').click();
+  check('lock locks the layer', (await L1(page, 'locked')) === true);
+  await page.locator('#btn-undo').click();
+  check('undo of lock unlocks', (await L1(page, 'locked')) === false);
   await page.locator('.layer-row').nth(1).click();
   check('tapping a row switches the active layer', (await page.evaluate(() => window.__ps.doc.active)) === 0);
   await page.locator('.layer-row').first().click();
-  await page.locator('.lbtn.up').isDisabled();
   check('up disabled on top layer', await page.locator('.lbtn.up').isDisabled());
   await page.locator('.lbtn.down').click();
-  check('down moves the layer (undoable)', (await page.evaluate(() => window.__ps.doc.layers[0].name)) === 'หมวก');
+  check('down moves the layer', (await page.evaluate(() => window.__ps.doc.layers[0].name)) === 'หมวก');
   await page.locator('#btn-undo').click();
+  check('undo of down moves it back', (await page.evaluate(() => window.__ps.doc.layers[1].name)) === 'หมวก');
+  await page.locator('.lbtn.down').click();
+  await page.locator('#btn-undo').click();
+  // up (select the lower layer first)
+  await page.locator('.layer-row').nth(1).click();
+  await page.locator('.lbtn.up').click();
+  check('up moves the layer', (await page.evaluate(() => window.__ps.doc.layers[1].name)) === 'เลเยอร์ 1');
+  await page.locator('#btn-undo').click();
+  check('undo of up moves it back', (await page.evaluate(() => window.__ps.doc.layers[0].name)) === 'เลเยอร์ 1');
+  // delete: add a third layer, delete it, undo
+  await page.locator('.lbtn.add').click();
+  check('3 layers', (await layerCount(page)) === 3);
+  await page.locator('.lbtn.del').click();
+  check('delete removes the layer', (await layerCount(page)) === 2);
+  await page.locator('#btn-undo').click();
+  check('undo of delete brings the layer back', (await layerCount(page)) === 3);
+  await page.locator('#btn-undo').click();
+  check('undo of add leaves 2 layers', (await layerCount(page)) === 2);
+  await page.locator('.layer-row').first().click();
+  await expectInside(page, 'landscape/auto-fit canvas inside visible area (2 layers)');
   await page.waitForTimeout(150);
   await page.evaluate(() => { document.querySelector('.toast')?.remove(); });
   if (tag === 'webkit') await shot(page, '7b-layers-webkit.png');
   await page.locator('#btn-layers').click();
   await page.waitForTimeout(250);
   check('layers drawer closes', await page.locator('#drawer.open').count() === 0);
+  // manual (not auto-fit) view: opening the drawer pans the canvas into the visible area
+  await page.evaluate(() => { const ws = document.getElementById('workspace'); window.__ps.view.zoomAt(30, ws.clientWidth - 40, ws.clientHeight - 40); });
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(250);
+  await expectInside(page, 'manual zoom: canvas brought into the visible area');
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(250);
+  await page.evaluate(() => window.__ps.view.fit());
+  const fitAgain = await page.evaluate(() => window.__ps.view.inset);
+  check('closing the drawer clears the inset', fitAgain.right === 0 && fitAgain.bottom === 0);
 
   // menu
   await page.locator('#btn-menu').click();
@@ -396,6 +460,9 @@ async function portrait() {
   await page.locator('#btn-layers').click();
   await page.locator('.lbtn.add').click();
   await page.waitForTimeout(300);
+  await expectInside(page, 'portrait: canvas inside the area above the sheet');
+  const sheet = await page.evaluate(() => { const r = document.getElementById('drawer').getBoundingClientRect(); return { h: r.height, vh: innerHeight }; });
+  check('portrait sheet is content-sized (< 50%)', sheet.h < sheet.vh * 0.5 - 20, JSON.stringify(sheet));
   const vp = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth }));
   check('portrait viewport is portrait, no horizontal overflow', vp.h > vp.w && vp.sw <= vp.w, JSON.stringify(vp));
   await shot(page, '7b-portrait-webkit.png');

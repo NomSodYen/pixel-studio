@@ -61,7 +61,7 @@ export function mountLayers(root, api) {
       if (done) return;
       done = true;
       const v = input.value.trim();
-      if (commit && v && v !== layer.name) push(setLayerProp(doc, index, 'name', v));
+      if (commit && v && v !== layer.name) run(() => setLayerProp(doc, index, 'name', v));
       else render();
     };
     input.addEventListener('keydown', (e) => {
@@ -88,10 +88,10 @@ export function mountLayers(root, api) {
       });
       const eye = el('button', { class: 'ibtn eye', type: 'button', 'aria-pressed': String(layer.visible), 'aria-label': layer.visible ? L.hide : L.show },
         icon(layer.visible ? 'eye' : 'eye-off'));
-      eye.addEventListener('click', (e) => { e.stopPropagation(); push(setLayerProp(doc, i, 'visible', !layer.visible)); });
+      eye.addEventListener('click', (e) => { e.stopPropagation(); run(() => setLayerProp(doc, i, 'visible', !layer.visible)); });
       const lock = el('button', { class: 'ibtn lock', type: 'button', 'aria-pressed': String(layer.locked), 'aria-label': layer.locked ? L.unlock : L.lock },
         icon(layer.locked ? 'lock' : 'unlock'));
-      lock.addEventListener('click', (e) => { e.stopPropagation(); push(setLayerProp(doc, i, 'locked', !layer.locked)); });
+      lock.addEventListener('click', (e) => { e.stopPropagation(); run(() => setLayerProp(doc, i, 'locked', !layer.locked)); });
       const row = el('li', { class: `layer-row${active ? ' active' : ''}${layer.visible ? '' : ' dim'}`, 'data-index': i },
         el('span', { class: 'thumb-wrap' }, thumb(layer)), name, eye, lock);
       row.addEventListener('click', () => selectLayer(i));
@@ -109,7 +109,7 @@ export function mountLayers(root, api) {
   // live preview while dragging, one history step on release
   slider.addEventListener('input', () => {
     const layer = doc.layers[doc.active];
-    if (startOpacity === null) startOpacity = layer.opacity;
+    if (startOpacity === null) { api.commitPending(); startOpacity = layer.opacity; }
     layer.opacity = Number(slider.value) / 100;
     sliderVal.textContent = slider.value;
     view.markDirty();
@@ -119,7 +119,7 @@ export function mountLayers(root, api) {
     const after = Number(slider.value) / 100;
     if (startOpacity !== null) layer.opacity = startOpacity;
     startOpacity = null;
-    push(setLayerProp(doc, doc.active, 'opacity', after));
+    run(() => setLayerProp(doc, doc.active, 'opacity', after));
     view.markDirty();
     render();
   });

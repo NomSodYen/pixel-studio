@@ -23,6 +23,7 @@ export const TH = {
     fillMode: 'การเติม',
   },
   palette: {
+    label: 'พาเลตสี',
     current: 'สีปัจจุบัน',
     shade: 'เฉดสี',
     add: 'เพิ่มสีของฉัน',
