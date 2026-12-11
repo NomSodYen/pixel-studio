@@ -208,3 +208,48 @@ test('history limit 3 drops the oldest', () => {
   assert.equal(d.layers[0].img.get(0, 0), RED); // oldest stroke could not be undone
   assert.equal(d.layers[0].img.get(1, 0), 0);
 });
+
+test('full sequence: add, draw, remove, undo x3, redo x3', () => {
+  const d = createDoc({ w: 4, h: 4 });
+  const h = new History();
+  h.push(addLayer(d));
+  const l2 = d.layers[1];
+  h.push(stroke(d, RED, [[2, 2]]));
+  h.push(removeLayer(d, 1));
+  assert.ok(h.undo(d) && h.undo(d) && h.undo(d));
+  assert.equal(d.layers.length, 1);
+  assert.equal(d.active, 0);
+  assert.ok(h.redo(d)); // add
+  assert.equal(d.layers[1], l2);
+  assert.equal(l2.img.get(2, 2), 0);
+  assert.ok(h.redo(d)); // pixels
+  assert.equal(l2.img.get(2, 2), RED);
+  assert.ok(h.redo(d)); // remove
+  assert.equal(d.layers.length, 1);
+  assert.equal(d.active, 0);
+  assert.equal(h.canRedo, false);
+});
+
+test('history limit: undo then redo reapplies the pixel', () => {
+  const d = createDoc({ w: 4, h: 1 });
+  const h = new History(3);
+  for (let x = 0; x < 4; x++) h.push(stroke(d, RED, [[x, 0]]));
+  assert.ok(h.undo(d));
+  assert.equal(d.layers[0].img.get(3, 0), 0);
+  assert.ok(h.canRedo);
+  assert.ok(h.redo(d));
+  assert.equal(d.layers[0].img.get(3, 0), RED);
+});
+
+test('flatten: semi-transparent source over semi-transparent backdrop', () => {
+  const d = createDoc({ w: 1, h: 1 });
+  d.layers[0].img.set(0, 0, rgba(0, 0, 255, 128));
+  addLayer(d);
+  d.layers[1].img.set(0, 0, rgba(255, 0, 0, 128));
+  const [r, g, b, a] = unpack(flatten(d).get(0, 0));
+  // sa=.502, ba=.502 -> a=.752 (192); r=255*.502/.752=170; b=255*.502*.498/.752=85
+  assert.ok(Math.abs(a - 192) <= 1, `a=${a}`);
+  assert.ok(Math.abs(r - 170) <= 1, `r=${r}`);
+  assert.equal(g, 0);
+  assert.ok(Math.abs(b - 85) <= 1, `b=${b}`);
+});
