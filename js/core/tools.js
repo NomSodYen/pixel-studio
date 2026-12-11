@@ -296,7 +296,24 @@ const select = {
   },
 };
 
+// Put lifted pixels back exactly as before the lift; no patch; selection stays at its source.
+function cancelFloat(ctx) {
+  if (!float) return;
+  const f = float;
+  float = null;
+  mode = null;
+  f.sb.revert();
+  sel = { x: f.srcX, y: f.srcY, w: f.srcW, h: f.srcH };
+  if (ctx) preview(ctx);
+}
+
+// Undo/redo while floating = cancel the move first, then act on the previous real action.
+export function installSelectionGuard(history, getCtx) {
+  history.beforeUndoRedo = () => selectionApi.cancelFloat(getCtx());
+}
+
 export const selectionApi = {
+  cancelFloat,
   getSelection: () => (sel ? { ...sel } : null),
   isFloating: () => !!float,
   commitSelection,

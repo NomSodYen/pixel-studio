@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rgba, TRANSPARENT } from '../../js/core/image.js';
 import { createDoc, setLayerProp } from '../../js/core/doc.js';
 import { History } from '../../js/core/history.js';
-import { TOOLS, selectionApi } from '../../js/core/tools.js';
+import { TOOLS, selectionApi, installSelectionGuard } from '../../js/core/tools.js';
 
 const RED = rgba(255, 0, 0);
 const BLUE = rgba(0, 0, 255);
@@ -182,4 +182,70 @@ test('select on locked layer: move blocked, delete blocked', () => {
   assert.deepEqual(TOOLS.select.down(ctx, 1, 1), { blocked: 'locked' });
   assert.deepEqual(selectionApi.deleteSelection(ctx), { blocked: 'locked' });
   selectionApi.clearSelection(ctx);
+});
+
+test('undo while floating cancels the move, then undoes the rect; redo restores', () => {
+  const { doc, ctx, history, img } = setup();
+  selectionApi.clearSelection(ctx);
+  installSelectionGuard(history, () => ctx);
+  ctx.color = BLUE; ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  selectRect(ctx, 1, 1, 2, 2);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.move(ctx, 4, 1); TOOLS.select.up(ctx, 4, 1);
+  assert.equal(selectionApi.isFloating(), true);
+  history.undo(doc);
+  assert.equal(selectionApi.isFloating(), false);
+  assert.equal(lit(img()).length, 0);
+  history.redo(doc);
+  assert.equal(lit(img()).length, 4);
+  assert.equal(img().get(1, 1), BLUE);
+  selectionApi.clearSelection(ctx);
+});
+
+test('cancelFloat restores pixels, no patch, keeps selection; no-op when not floating', () => {
+  const { ctx, history, img } = setup();
+  selectionApi.clearSelection(ctx);
+  selectionApi.cancelFloat(ctx);
+  ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  selectRect(ctx, 1, 1, 2, 2);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.up(ctx, 3, 1);
+  selectionApi.cancelFloat(ctx);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(lit(img()).length, 4);
+  assert.deepEqual(selectionApi.getSelection(), { x: 1, y: 1, w: 2, h: 2 });
+  selectionApi.clearSelection(ctx);
+});
+
+test('zero-offset lift + commit pushes nothing', () => {
+  const { ctx, history } = setup();
+  selectionApi.clearSelection(ctx);
+  ctx.filled = true;
+  TOOLS.rect.down(ctx, 1, 1); TOOLS.rect.up(ctx, 2, 2);
+  selectRect(ctx, 1, 1, 2, 2);
+  TOOLS.select.down(ctx, 1, 1); TOOLS.select.up(ctx, 1, 1);
+  assert.equal(selectionApi.isFloating(), true);
+  selectionApi.commitSelection(ctx);
+  assert.equal(history.undoStack.length, 1);
+  selectionApi.clearSelection(ctx);
+});
+
+test('mirror stroke crossing the axis (9 wide) is one undo step', () => {
+  const { doc, ctx, history, img } = setup(9, 4, { mirror: true });
+  TOOLS.pen.down(ctx, 2, 1); TOOLS.pen.move(ctx, 4, 1); TOOLS.pen.up(ctx, 6, 1);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(img().get(4, 1), RED);
+  history.undo(doc);
+  assert.equal(lit(img()).length, 0);
+});
+
+test('eraser blocked on locked layer; picker ignores hidden layer', () => {
+  const { doc, ctx, picked } = setup();
+  TOOLS.pen.down(ctx, 1, 1); TOOLS.pen.up(ctx);
+  setLayerProp(doc, 0, 'visible', false);
+  TOOLS.picker.down(ctx, 1, 1); TOOLS.picker.up(ctx);
+  assert.equal(picked.length, 0);
+  setLayerProp(doc, 0, 'visible', true);
+  setLayerProp(doc, 0, 'locked', true);
+  assert.deepEqual(TOOLS.eraser.down(ctx, 1, 1), { blocked: 'locked' });
 });
