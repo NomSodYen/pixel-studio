@@ -363,8 +363,50 @@ test('a committed move stays on the frame it was lifted from', () => {
   const a = peekCel(L, 'idle/down/0');
   assert.equal(a.get(6, 6), RED);
   assert.equal(a.get(2, 2), 0);
-  assert.equal(L.img.get(6, 6), 0);
+  assert.equal(peekCel(L, 'walk/down/0'), null);
   assert.equal(history.undoStack.length, 1);
   assert.equal(history.undoStack[0].frame, 'idle/down/0');
+  selectionApi.clearSelection(ctx);
+});
+
+function liftAndDragOnA() {
+  const env = charSetup();
+  const L = env.doc.layers[0];
+  selectionApi.clearSelection(env.ctx);
+  L.img.set(2, 2, RED);
+  L.img.set(3, 2, BLUE);
+  const snapA = Uint32Array.from(L.img.data);
+  TOOLS.select.down(env.ctx, 0, 0); TOOLS.select.move(env.ctx, 4, 4); TOOLS.select.up(env.ctx, 4, 4);
+  TOOLS.select.down(env.ctx, 2, 2); TOOLS.select.move(env.ctx, 6, 6); // drag by (4,4)
+  assert.equal(selectionApi.isFloating(), true);
+  return { ...env, L, snapA };
+}
+
+test('a live float keeps its own frame when the frame switches before commit', () => {
+  const { doc, history, ctx, L } = liftAndDragOnA();
+  assert.equal(setFrame(doc, 'walk/down/0'), true);
+  TOOLS.select.move(ctx, 7, 7); // drag on, now by (5,5)
+  selectionApi.commitSelection(ctx);
+  const a = peekCel(L, 'idle/down/0');
+  const expected = new Uint32Array(32 * 32);
+  expected[7 * 32 + 7] = RED;
+  expected[7 * 32 + 8] = BLUE;
+  assert.deepEqual([...a.data], [...expected]);
+  assert.equal(peekCel(L, 'walk/down/0'), null);
+  assert.equal(history.undoStack.length, 1);
+  assert.equal(history.undoStack[0].frame, 'idle/down/0');
+  selectionApi.clearSelection(ctx);
+});
+
+test('undo with a live float on another frame restores the lifted frame exactly', () => {
+  const { doc, history, ctx, L, snapA } = liftAndDragOnA();
+  installSelectionGuard(history, () => ctx);
+  assert.equal(setFrame(doc, 'walk/down/0'), true);
+  assert.ok(history.undo(doc));
+  assert.deepEqual([...peekCel(L, 'idle/down/0').data], [...snapA]);
+  assert.equal(peekCel(L, 'walk/down/0'), null);
+  assert.equal(selectionApi.isFloating(), false);
+  assert.equal(history.undoStack.length, 0);
+  history.beforeUndoRedo = null;
   selectionApi.clearSelection(ctx);
 });
