@@ -99,6 +99,10 @@ export function serializeDoc(doc) {
   return JSON.stringify(docToObject(doc));
 }
 
+export function parseJsonText(text) {
+  return parseJson(text);
+}
+
 export function parseDoc(text) {
   return objectToDoc(parseJson(text));
 }
@@ -113,7 +117,14 @@ export function serializeBackup(entries) {
 }
 
 export function parseBackup(text) {
-  const o = parseJson(text);
+  return parseBackupObject(parseJson(text));
+}
+
+export function parseDocObject(o) {
+  return objectToDoc(o);
+}
+
+export function parseBackupObject(o) {
   if (!o || typeof o !== 'object' || o.format !== 'pxs-backup') {
     throw new PxsError('ไฟล์นี้ไม่ใช่ไฟล์สำรองของ Pixel Studio');
   }

@@ -2,7 +2,8 @@
 // lastBackupAt bookkeeping. The pure decisions live in core/files.js.
 import { flatten } from '../core/doc.js';
 import { scaleNearest, exportFileName, backupFileName, planRestore } from '../core/files.js';
-import { serializeBackup, parseBackup, parseDoc } from '../core/pxs.js';
+import { serializeBackup, parseBackupObject, parseDocObject, parseJsonText } from '../core/pxs.js';
+import { encodePng, hasCompression } from '../core/png.js';
 import { TH } from './strings-th.js';
 
 const LAST_KEY = 'ps.lastBackupAt';
@@ -27,8 +28,12 @@ function canvasOf(img) {
 
 // Flattened visible layers at an integer scale. The scaling is done on the pixel data itself
 // (integer blocks), so no browser filtering can blur it.
-export function renderPngBlob(doc, scale = 1) {
+export async function renderPngBlob(doc, scale = 1) {
   const img = scaleNearest(flatten(doc), scale);
+  if (hasCompression()) {
+    // exact bytes, no canvas (a canvas premultiplies alpha and would alter semi-transparent pixels)
+    try { return new Blob([await encodePng(img)], { type: 'image/png' }); } catch { /* fall back */ }
+  }
   return new Promise((resolve, reject) => {
     canvasOf(img).toBlob((b) => (b ? resolve(b) : reject(new Error('png encode failed'))), 'image/png');
   });
@@ -74,17 +79,18 @@ export async function backupEntries(entries) {
 
 // Parse a .pxsb backup or a single .pxs file into docs. Throws PxsError (Thai message) on bad files.
 export function parseRestoreText(text) {
-  if (/"format"\s*:\s*"pxs-backup"/.test(text.slice(0, 200))) {
-    const { projects, skipped } = parseBackup(text);
+  const o = parseJsonText(text); // parsed once; the format field decides what it is
+  if (o && typeof o === 'object' && o.format === 'pxs-backup') {
+    const { projects, skipped } = parseBackupObject(o);
     return { docs: projects.map((p) => p.doc), skipped: skipped.length };
   }
-  return { docs: [parseDoc(text)], skipped: 0 };
+  return { docs: [parseDocObject(o)], skipped: 0 };
 }
 
 // Import every good project; ids that already exist become copies. Returns { saved, skipped }.
-export async function restoreFromText(text, store, makeThumb) {
+export async function restoreFromText(text, store, makeThumb, extraIds = []) {
   const { docs, skipped } = parseRestoreText(text);
-  const existing = (await store.listProjects()).map((p) => p.id);
+  const existing = [...(await store.listProjects()).map((p) => p.id), ...extraIds];
   const plan = planRestore(docs, existing, { newId: () => crypto.randomUUID(), suffix: TH.files.copySuffix });
   let saved = 0;
   let failed = 0;
@@ -98,6 +104,8 @@ export async function restoreFromText(text, store, makeThumb) {
   }
   return { saved, skipped: skipped + failed };
 }
+
+export const RESTORE_MAX_BYTES = 50 * 1024 * 1024;
 
 // One hidden file input shared by Home and the menu.
 let input = null;

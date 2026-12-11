@@ -6,7 +6,7 @@ import { openStore } from './core/storage.js';
 import { CanvasView } from './ui/canvas-view.js';
 import { attachInput, commitPending } from './ui/input.js';
 import { TH } from './ui/strings-th.js';
-import { toast, showBanner, hideBanner, pixelDissolve, installPressFeedback, openModal } from './ui/feedback.js';
+import { toast, showUpdateRow, showBanner, hideBanner, pixelDissolve, installPressFeedback, openModal } from './ui/feedback.js';
 import { mountToolbar } from './ui/toolbar.js';
 import { mountPalette } from './ui/palette-panel.js';
 import { mountLayers } from './ui/layers-panel.js';
@@ -16,7 +16,7 @@ import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
 import { createSound } from './ui/sound.js';
-import { exportPng, backupEntries, restoreFromText, pickRestoreFile } from './ui/files.js';
+import { exportPng, backupEntries, restoreFromText, pickRestoreFile, RESTORE_MAX_BYTES } from './ui/files.js';
 import { shouldRegisterSW } from './core/pwa.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
@@ -262,9 +262,12 @@ async function doRestore() {
   if (!store) { toast(TH.files.restoreNoStore, 'warn'); return; }
   const file = await pickRestoreFile();
   if (!file) return;
+  if (file.size > RESTORE_MAX_BYTES) { toast(TH.files.restoreTooBig, 'warn'); return; }
   try {
-    if (session.active) await autosave.flush({ commit: true }); // so the list we compare ids with is current
-    const { saved, skipped } = await restoreFromText(await file.text(), store, makeThumbDataUrl);
+    // a failing flush must not abort the restore; the open doc's id is reserved either way
+    if (session.active) { try { await autosave.flush({ commit: true }); } catch { /* keep going */ } }
+    const open = session.active ? [session.doc.id] : [];
+    const { saved, skipped } = await restoreFromText(await file.text(), store, makeThumbDataUrl, open);
     if (!saved) { toast(skipped ? TH.files.restoreFail : TH.files.restoreNone, 'warn'); return; }
     toast(skipped ? TH.files.restoreSkipped(saved, skipped) : TH.files.restoreDone(saved), skipped ? 'warn' : 'info');
     if (document.body.dataset.screen === 'home') await home.refresh();
@@ -371,6 +374,20 @@ if (store) {
 
 // ---------- installable + offline (sw.js precaches the app; see core/pwa.js for when it is allowed) ----------
 if ('serviceWorker' in navigator && shouldRegisterSW(location)) {
+  // The new worker skips waiting and claims this page, so files loaded later could belong to a newer
+  // build than the running code. When that happens (not on the very first install) offer a reload.
+  const hadController = !!navigator.serviceWorker.controller;
+  let updateShown = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || updateShown) return;
+    updateShown = true;
+    showUpdateRow(TH.files.update, async () => {
+      if (store && session.active) commitPending(getCtx);
+      const saved = store ? await autosave.flush({ commit: true }) : false;
+      if (!saved && !(await confirmLeave())) return;
+      location.reload();
+    });
+  });
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('service worker not registered', err));
 }
 

@@ -5,6 +5,7 @@ import { startServer } from './serve.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +97,7 @@ async function fileChecks() {
     const L = window.__ps.doc.layers[0];
     L.img.set(1, 1, 0xff0000ff); // opaque red (ABGR packing: r=255)
     L.img.set(3, 2, ((128 << 24) | (255 << 8)) >>> 0); // half-transparent green
+    L.img.set(0, 2, ((37 << 24) | (50 << 16) | (100 << 8) | 200) >>> 0); // alpha 37 (canvas would premultiply it)
     window.__ps.view.markDirty();
   });
   await page.locator('#btn-menu').click();
@@ -124,11 +126,27 @@ async function fileChecks() {
   check('8x: first red block corner (8,8) and (15,15) are exactly 255,0,0,255', eq(s.a, [255, 0, 0, 255]) && eq(s.b, [255, 0, 0, 255]), JSON.stringify([s.a, s.b]));
   check('8x: block edges are sharp ((7,8),(16,8),(8,16) transparent)', s.c[3] === 0 && s.d[3] === 0 && s.e[3] === 0, JSON.stringify([s.c, s.d, s.e]));
   check('8x: untouched corner is transparent; half-alpha block is uniform', s.f[3] === 0 && eq(s.g, s.h) && s.g[3] === 128 && s.g[1] >= 253, JSON.stringify([s.g, s.h]));
+  // raw PNG bytes: alpha 37 must survive untouched (a canvas round trip would alter the colour)
+  const rawPx = (file, x, y) => {
+    const png = fs.readFileSync(file);
+    let o = 8; const idat = []; let w = 0;
+    while (o < png.length) {
+      const len = png.readUInt32BE(o); const type = png.toString('latin1', o + 4, o + 8);
+      if (type === 'IHDR') w = png.readUInt32BE(o + 8);
+      if (type === 'IDAT') idat.push(png.subarray(o + 8, o + 8 + len));
+      o += 12 + len;
+    }
+    const raw = zlib.inflateSync(Buffer.concat(idat));
+    const i = y * (1 + w * 4) + 1 + x * 4;
+    return [...raw.subarray(i, i + 4)];
+  };
+  check('8x export: alpha-37 pixel is byte-exact (200,100,50,37) across its whole block', eq(rawPx(big.file, 0, 16), [200, 100, 50, 37]) && eq(rawPx(big.file, 7, 23), [200, 100, 50, 37]), JSON.stringify(rawPx(big.file, 3, 18)));
   await page.locator('#btn-menu').click();
   await page.locator('#menu-export').click();
   await page.waitForSelector('.modal');
   const small = await download(page, () => page.locator('.mbtn', { hasText: 'ขนาดจริง 1×' }).click());
   const d1 = await decode(small.file);
+  check('1x export: alpha-37 pixel exact', eq(rawPx(small.file, 0, 2), [200, 100, 50, 37]));
   check('1x file name and size', small.name === 'ลังไม้ทดสอบ_4x3.png' && d1.w === 4 && d1.h === 3, small.name);
   check('1x: pixel (1,1) is red', eq(await page.evaluate(async (b64) => {
     const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
@@ -215,6 +233,32 @@ async function fileChecks() {
   await browser.close();
 }
 
+// ---------- 2b. new version while the app is open ----------
+async function updateChecks() {
+  console.log('== update flow (chromium)');
+  const { browser, page, errors } = await newPage(chromium, { viewport: { width: 1366, height: 768 } });
+  await page.goto(`${base}/?test=1&sw=1`);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps && navigator.serviceWorker.controller);
+  check('no update row on the first load', (await page.locator('#update-row').count()) === 0);
+  const NEW = BUILD + '-next';
+  server.override('/sw.js', (b) => Buffer.from(b.toString('utf8').replace(`const BUILD = '${BUILD}'`, `const BUILD = '${NEW}'`)));
+  await page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); });
+  await page.waitForSelector('#update-row', { timeout: 10000 });
+  check('update row appears with the Thai copy', (await page.locator('#update-row').textContent()) === 'มีเวอร์ชันใหม่ — แตะเพื่อเปิดใหม่');
+  await page.waitForFunction((k) => caches.keys().then((ks) => ks.length === 1 && ks[0] === k), `pixel-studio-${NEW}`, { timeout: 10000 });
+  check('old cache deleted, new cache present', true);
+  await shot(page, '8-update-row-chromium.png');
+  server.override('/sw.js', null);
+  await page.evaluate(() => window.__ps.newProject({ w: 8, h: 8, name: 'u' }));
+  await page.locator('#update-row').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'home', null, { timeout: 10000 }).catch(() => {});
+  check('tapping it saves and reloads (project survives, row gone)', (await page.locator('#update-row').count()) === 0 && (await page.evaluate(async () => (await window.__ps.store.listProjects()).some((p) => p.name === 'u'))));
+  check('update: no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 // ---------- 3. in-memory mode: banner button backs up ----------
 async function memoryChecks(label, launcher, ctxOpts, tag) {
   console.log(`== in-memory backup (${label})`);
@@ -288,6 +332,7 @@ async function shots() {
 try {
   await swChecks();
   await fileChecks();
+  await updateChecks();
   await memoryChecks('chromium', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
   await memoryChecks('webkit iPad', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
   await shareChecks();

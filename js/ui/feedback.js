@@ -56,6 +56,18 @@ export function hideBanner() {
 }
 export const bannerVisible = () => !!bannerEl && !bannerEl.hidden;
 
+// ---------- calm "new version" row (tap to reload) ----------
+export function showUpdateRow(text, onClick) {
+  let b = document.getElementById('update-row');
+  if (!b) {
+    b = el('button', { id: 'update-row', class: 'update-row', type: 'button' });
+    document.body.appendChild(b);
+  }
+  b.textContent = text;
+  b.onclick = onClick;
+  return b;
+}
+
 // ---------- modal ----------
 let modal = null;
 

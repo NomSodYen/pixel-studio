@@ -348,3 +348,8 @@ body:not([data-screen="home"]) > #home { display: none; }
 .banner-btn { flex: none; height: 44px; min-width: 96px; padding: 0 16px; font-size: 15px; color: var(--bunker); background: var(--lantern); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
 .banner-btn:active, .banner-btn.pressed { transform: translateY(1px); box-shadow: inset 2px 2px 0 #b9831a, inset -2px -2px 0 #ffd98a; }
 body:not([data-screen="editor"]) > #banner { display: none; }
+
+/* new-version row: calm, bevelled, bottom-right above the palette bar */
+.update-row { position: fixed; right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b)); z-index: 65; min-height: 48px; padding: 0 18px; font-size: 15px; color: var(--chalk); background: var(--cloth); border-left: 4px solid var(--dust); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); }
+.update-row:active, .update-row.pressed { transform: translateY(1px); box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+body[data-screen="editor"] > .update-row { bottom: calc(96px + var(--safe-b)); }

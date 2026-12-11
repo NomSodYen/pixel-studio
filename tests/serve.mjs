@@ -18,6 +18,7 @@ const MIME = {
 };
 
 export function startServer(port = 8790) {
+  const overrides = new Map(); // pathname -> (Buffer) => Buffer, lets tests serve a patched file
   const server = http.createServer(async (req, res) => {
     try {
       let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -27,7 +28,9 @@ export function startServer(port = 8790) {
         res.writeHead(403).end('forbidden');
         return;
       }
-      const data = await fs.readFile(file);
+      let data = await fs.readFile(file);
+      const ov = overrides.get(rel);
+      if (ov) data = ov(data);
       res.writeHead(200, {
         'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
         'Cache-Control': 'no-store',
@@ -42,6 +45,7 @@ export function startServer(port = 8790) {
     server.listen(port, '127.0.0.1', () => {
       resolve({
         port: server.address().port,
+        override: (pathname, fn) => (fn ? overrides.set(pathname, fn) : overrides.delete(pathname)),
         close: () => new Promise((r) => { server.close(r); server.closeAllConnections?.(); }),
       });
     });
