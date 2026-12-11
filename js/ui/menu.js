@@ -61,6 +61,21 @@ export function mountMenu(api) {
       b.addEventListener('click', () => { close(); fn(); });
       return b;
     };
+    // Character docs only: how the left-side directions are made. Choosing runs one undoable doc op.
+    const dirRow = () => {
+      const doc = api.getDoc && api.getDoc();
+      if (!doc || doc.kind !== 'character') return null;
+      const A = TH.anim;
+      const dseg = (mode, label) => el('button', { class: 'seg', type: 'button', 'data-dirmode': mode, 'aria-pressed': String(doc.sheet.dirMode === mode), text: label });
+      const g = el('div', { class: 'seg-row', role: 'group', 'aria-label': A.dirMode }, dseg('mirror', A.dirMirror), dseg('all8', A.dirAll8));
+      g.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-dirmode]');
+        if (!b) return;
+        close();
+        api.setDirMode(b.dataset.dirmode);
+      });
+      return el('div', { class: 'row-group' }, el('span', { class: 'row-label', text: A.dirMode }), g);
+    };
     const help = el('button', { class: 'row-btn', type: 'button', text: M.help });
     help.addEventListener('click', () => { close(); api.help(); });
     return el('div', { class: 'popover menu-pop', role: 'dialog', 'aria-label': TH.top.menu },
@@ -70,6 +85,7 @@ export function mountMenu(api) {
       el('div', { class: 'row-group' }, el('span', { class: 'row-label', text: M.stabilizer }), el('div', { class: 'slider-row' }, stab, stabVal)),
       toggleRow('sound', M.sound),
       el('div', { class: 'row-sep' }),
+      dirRow(),
       row('menu-fit', M.fit, () => api.fit()),
       row('menu-export', M.exportPng, () => api.exportPng()),
       row('menu-backup', M.backup, () => api.backup()),

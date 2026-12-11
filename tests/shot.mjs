@@ -832,6 +832,16 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   check(`${tag}: no horizontal overflow`, r.sw <= r.vw, String(r.sw));
   check(`${tag}: zoom is an integer >= 4`, Number.isInteger(r.zoom) && r.zoom >= 4, `zoom=${r.zoom}`);
   check(`${tag}: onion skin is showing on frame 1`, await page.evaluate(() => !!window.__ps.view.onion));
+  const pad = await page.evaluate(() => {
+    const btns = [...document.querySelectorAll('#anim-overlay .dirpad [data-dir]')].map((b) => { const q = b.getBoundingClientRect(); return { w: q.width, h: q.height }; });
+    const p = document.querySelector('#anim-overlay .dirpad').getBoundingClientRect();
+    const c = document.getElementById('canvas').getBoundingClientRect();
+    const v = window.__ps.view.view, d = window.__ps.doc;
+    const cl = c.left + v.panX, cr = cl + d.w * v.zoom, ct = c.top + v.panY, cb = ct + d.h * v.zoom;
+    return { n: btns.length, small: btns.filter((q) => q.w < 43.5 || q.h < 43.5).length, overlap: !(p.right <= cl || p.left >= cr || p.bottom <= ct || p.top >= cb), inView: p.right <= innerWidth && p.left >= 0, portrait: innerHeight > innerWidth };
+  });
+  check(`${tag}: direction pad has 8 buttons, all at least 44x44`, pad.n === 8 && pad.small === 0, JSON.stringify(pad));
+  check(`${tag}: the pad is inside the viewport and, in landscape, does not overlap the fitted canvas`, pad.inView && (pad.portrait || !pad.overlap), JSON.stringify(pad));
   check(`${tag}: ▦ grid button stays hidden`, await page.evaluate(() => { const g = document.querySelector('#framestrip .grid-btn'); return !g || g.offsetParent === null; }));
   await shot(page, file);
   check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));

@@ -725,10 +725,86 @@ async function charStrip(b) {
   await browser.close();
 }
 
+async function charDirs(b) {
+  console.log(`-- charDirs direction pad, linked banner, direction mode (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'dirs' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+  const frame = () => page.evaluate(() => window.__ps.doc.frame);
+  const undoN = () => page.evaluate(() => window.__ps.history.undoStack.length);
+  const dirBtn = (d) => page.locator(`#anim-overlay .dirpad [data-dir="${d}"]`);
+  const banner = page.locator('#anim-overlay .link-banner');
+  check('the pad has 8 direction buttons', (await page.locator('#anim-overlay .dirpad [data-dir]').count()) === 8);
+  check('the open direction (down) is highlighted', (await dirBtn('down').getAttribute('aria-pressed')) === 'true');
+  check('mirrored directions carry a mirror mark, others do not', (await dirBtn('left').locator('.dp-mark').count()) === 1 && (await dirBtn('right').locator('.dp-mark').count()) === 0);
+  check('no linked banner on a drawn direction', !(await banner.isVisible()));
+
+  await page.locator('#framestrip [data-pose="walk"]').click();
+  await page.locator('#framestrip [data-frame="walk/down/1"]').click();
+  await dirBtn('right').click();
+  check('tap right: same pose and index in the right direction', (await frame()) === 'walk/right/1');
+  check('the right button is now highlighted', (await dirBtn('right').getAttribute('aria-pressed')) === 'true' && (await dirBtn('down').getAttribute('aria-pressed')) === 'false');
+  await pen(page, [[4, 10], [12, 10]]);
+  const right = await celPixels(page, 'walk/right/1');
+  check('drew 9 pixels on walk/right/1', right.length === 9);
+
+  // a linked direction is read-only
+  await dirBtn('left').click();
+  check('tap left: walk/left/1', (await frame()) === 'walk/left/1');
+  check('the linked banner is visible with the Thai text', await banner.isVisible() && (await banner.innerText()).includes('ทิศซ้ายกลับด้านจากทิศขวาให้อัตโนมัติ'), await banner.innerText());
+  const sample = (x, y) => page.evaluate(([x, y]) => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const cv = document.getElementById('canvas'), v = window.__ps.view.view, dpr = devicePixelRatio;
+    const g = cv.getContext('2d');
+    resolve(Array.from(g.getImageData(Math.round((v.panX + (x + 0.5) * v.zoom) * dpr), Math.round((v.panY + (y + 0.5) * v.zoom) * dpr), 1, 1).data).join(','));
+  }))), [x, y]);
+  const mirrored = await sample(31 - 8, 10), blank = await sample(31 - 8, 20);
+  check('the canvas shows the mirrored pixels', mirrored !== blank, `${mirrored} vs ${blank}`);
+  const n0 = await undoN();
+  await pen(page, [[4, 20], [12, 20]]);
+  check('a pen stroke on the linked frame changes nothing', (await celPixels(page, 'walk/left/1')).length === 0 && (await undoN()) === n0);
+  check('and shows the linked toast', (await page.locator('#toasts .toast').filter({ hasText: 'วาดทิศนี้เอง' }).count()) >= 1);
+
+  // unlink
+  await page.locator('#anim-overlay .link-banner [data-act="unlink"]').click();
+  check('banner is gone after วาดทิศนี้เอง', !(await banner.isVisible()));
+  const flip = right.map((i) => Math.floor(i / 32) * 32 + 31 - (i % 32));
+  check('the own left cels equal the flipped right cels', same(await celPixels(page, 'walk/left/1'), flip));
+  check('unlinking is one undo step', (await undoN()) === n0 + 1);
+  check('the left button lost its mirror mark', (await dirBtn('left').locator('.dp-mark').count()) === 0);
+  await twoFingerTap(page);
+  check('undo makes the direction linked again', (await celPixels(page, 'walk/left/1')).length === 0 && await banner.isVisible());
+
+  // direction mode from the menu
+  await page.locator('#btn-menu').click();
+  await page.locator('.menu-pop').waitFor();
+  check('the menu has the direction row for a character', (await page.locator('.menu-pop [data-dirmode]').count()) === 2);
+  const n1 = await undoN();
+  await page.locator('.menu-pop [data-dirmode="all8"]').click();
+  check('วาดเองครบ 8 ทิศ: mirror marks disappear and the banner is gone', (await page.locator('#anim-overlay .dp-mark').count()) === 0 && !(await banner.isVisible()));
+  check('a toast says what changed', (await page.locator('#toasts .toast').filter({ hasText: 'ครบ 8 ทิศ' }).count()) >= 1);
+  check('direction mode is one undo step', (await undoN()) === n1 + 1);
+  await pen(page, [[4, 20], [12, 20]]);
+  check('the left frame can be drawn on now', (await celPixels(page, 'walk/left/1')).length > 9);
+  await twoFingerTap(page);
+  await twoFingerTap(page);
+  check('undo twice returns to mirror mode', (await page.evaluate(() => window.__ps.doc.sheet.dirMode)) === 'mirror' && await banner.isVisible());
+
+  // image docs have no pad, no direction row
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img' }));
+  check('an image doc shows no pad', !(await page.locator('#anim-overlay .dirpad').isVisible()));
+  await page.locator('#btn-menu').click();
+  await page.locator('.menu-pop').waitFor();
+  check('and no direction row in the menu', (await page.locator('.menu-pop [data-dirmode]').count()) === 0);
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

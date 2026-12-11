@@ -50,6 +50,19 @@ body.has-selbar { --selbar-h: 60px; }
    The overlay sits outside #workspace, so taps on its panels never reach the drawing input. */
 #anim-overlay { grid-area: work; pointer-events: none; position: relative; z-index: 6; min-width: 0; min-height: 0; }
 #anim-overlay > * { pointer-events: auto; }
+body:not([data-kind="character"]) #anim-overlay { display: none; }
+#anim-overlay [hidden] { display: none; }
+
+/* Direction pad (top right; steps left of the layers drawer through --inset-r) and the linked banner (top centre). */
+.dirpad { position: absolute; top: 8px; right: calc(8px + var(--inset-r, 0px)); display: grid; grid-template-columns: repeat(3, 48px); grid-auto-rows: 48px; gap: 4px; }
+.dp-btn { position: relative; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.dp-btn:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+.dp-btn[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
+.dp-mark { position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; color: var(--rune); }
+.dp-mark svg { width: 16px; height: 16px; display: block; }
+.dp-btn[aria-pressed="true"] .dp-mark { color: var(--bunker); }
+.link-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 232px - var(--inset-r, 0px)); padding: 4px 6px 4px 12px; background: var(--cloth); color: var(--chalk); font-size: 15px; line-height: 1.4; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); border-left: 4px solid var(--rune); }
+.lb-btn { min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
 #framestrip { grid-area: frames; display: none; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
 body[data-kind="character"] #framestrip { display: flex; }
 .fs-pose, .fs-btn, .fs-feet { background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }

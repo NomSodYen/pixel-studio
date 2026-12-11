@@ -14,6 +14,8 @@ import { mountLayers } from './ui/layers-panel.js';
 import { mountTopbar } from './ui/topbar.js';
 import { mountMenu, loadSettings, saveSettings } from './ui/menu.js';
 import { mountAnimStrip } from './ui/anim-strip.js';
+import { mountDirPad } from './ui/anim-pad.js';
+import { setDirMode } from './core/frame-ops.js';
 import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
@@ -137,6 +139,7 @@ function relayout() {
     else right = view.workspace.getBoundingClientRect().right - (window.innerWidth - drawerEl.offsetWidth);
   }
   view.setInset(right, bottom);
+  document.getElementById('anim-overlay').style.setProperty('--inset-r', `${right}px`); // the direction pad steps left of the layers drawer
 }
 window.addEventListener('resize', relayout);
 
@@ -165,6 +168,11 @@ const menu = mountMenu({
   settings, applySettings,
   help: () => { onboarding.show(); emit('help'); },
   fit: () => view.fit(),
+  getDoc: () => session.doc,
+  setDirMode(mode) {
+    const r = runFrameOp((d) => setDirMode(d, mode));
+    if (r && r.patch) toast(TH.anim.dirModeDone[mode]);
+  },
   exportPng: () => exportDialog(),
   backup: () => doBackup(),
   restore: () => doRestore(),
@@ -205,6 +213,11 @@ function runFrameOp(fn) {
   }
   return r;
 }
+const dirPad = mountDirPad(document.getElementById('anim-overlay'), {
+  getDoc: () => session.doc,
+  gotoFrame: (key) => gotoFrame(key),
+  runOp: runFrameOp,
+});
 const strip = mountAnimStrip(document.getElementById('framestrip'), {
   getDoc: () => session.doc,
   gotoFrame: (key) => gotoFrame(key),
@@ -217,6 +230,7 @@ document.addEventListener('ps-action', (e) => {
   if (e.detail === 'frame' || e.detail === 'history' || e.detail === 'project-open') {
     refreshOnion();
     strip.update();
+    dirPad.update();
   }
 });
 // registered after the layers panel so the drawer has re-rendered before we measure it

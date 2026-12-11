@@ -623,6 +623,18 @@ G.onion = [
 // redo = undo mirrored left/right
 G.redo = G.undo.map((r) => [...r].reverse().join(''));
 
+// Diagonal arrows (direction pad): an L-shaped head in the top right corner plus a 2 px diagonal shaft.
+{
+  const g = Array.from({ length: 16 }, () => Array(16).fill('.'));
+  for (let x = 4; x <= 12; x++) { g[3][x] = '#'; g[4][x] = '#'; }
+  for (let y = 3; y <= 11; y++) { g[y][11] = '#'; g[y][12] = '#'; }
+  for (let i = 0; i <= 8; i++) { g[12 - i][3 + i] = '#'; g[12 - i][4 + i] = '#'; }
+  G.arrowUR = g.map((r) => r.join(''));
+  G.arrowUL = G.arrowUR.map((r) => [...r].reverse().join(''));
+  G.arrowDR = [...G.arrowUR].reverse();
+  G.arrowDL = [...G.arrowUL].reverse();
+}
+
 export const ICON_NAMES = Object.keys(G);
 export const ICON_GRIDS = G;
 
