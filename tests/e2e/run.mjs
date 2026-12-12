@@ -928,10 +928,135 @@ async function charPreview(b) {
   await browser.close();
 }
 
+async function charGrid(b) {
+  console.log(`-- charGrid whole-sheet grid (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'grid' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const G = '#animgrid';
+  const isOpen = () => page.locator(G).isVisible();
+  const cls = (k) => page.evaluate(([G, k]) => document.querySelector(`${G} .cell[data-frame="${k}"]`)?.className ?? null, [G, k]);
+  // a synthetic swipe on an element (pointer events of the given type, so finger, pen and mouse all count)
+  const swipe = (sel, { dy, dx = 0, ms = 120, type = 'touch', fromTop = false }) => page.evaluate(async ([sel, dy, dx, ms, type, fromTop]) => {
+    const e = document.querySelector(sel), r = e.getBoundingClientRect();
+    const x0 = r.left + r.width / 2, y0 = fromTop ? r.top + 6 : r.top + r.height / 2;
+    const ev = (t, x, y) => e.dispatchEvent(new PointerEvent(t, { pointerId: 31, pointerType: type, isPrimary: true, bubbles: true, cancelable: true, buttons: t === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
+    ev('pointerdown', x0, y0);
+    const n = 6;
+    for (let i = 1; i <= n; i++) { await new Promise((res) => setTimeout(res, ms / n)); ev('pointermove', x0 + (dx * i) / n, y0 + (dy * i) / n); }
+    ev('pointerup', x0 + dx, y0 + dy);
+  }, [sel, dy, dx, ms, type, fromTop]);
+
+  check('the ▦ button is visible with the label ทั้งตัว and a 48 px width', await page.evaluate(() => { const g = document.querySelector('#framestrip .grid-btn'); const q = g.getBoundingClientRect(); return g.offsetParent !== null && q.width >= 44 && q.height >= 44 && g.textContent.trim() === 'ทั้งตัว' && g.getAttribute('aria-label') === 'ตารางทั้งตัว'; }));
+  check('the grid is closed at the start', !(await isOpen()));
+
+  // one drawn frame, then open it from the button
+  await pen(page, [[10, 12], [12, 12]]);
+  await page.evaluate(() => window.__ps.gotoFrame('idle/right/0'));
+  await pen(page, [[10, 12], [12, 12]]);
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  await page.locator('#framestrip .grid-btn').click();
+  check('▦ opens the grid', await isOpen());
+  check('a human sheet has 184 cells', (await page.locator(`${G} .cell`).count()) === 184);
+  const sizes = await page.evaluate((G) => [...document.querySelectorAll(`${G} .cell`)].map((c) => { const q = c.getBoundingClientRect(); return Math.min(q.width, q.height); }), G);
+  check('every cell is at least 44 px', Math.min(...sizes) >= 43.5, String(Math.min(...sizes)));
+  check('the rows are 8 directions, the headers are the 5 poses', (await page.locator(`${G} .ag-row-label`).count()) === 8 && (await page.locator(`${G} .ag-pose`).allTextContents()).join('|').replace(/\s+/g, ' ') === 'ยืน 4|เดิน 4|ตี 6|เจ็บ 3|ตาย 6');
+  const c0 = await cls('idle/down/0'), cm = await cls('idle/left/0'), ce = await cls('idle/down/1');
+  check('a drawn frame is is-drawn and is-current', /\bis-drawn\b/.test(c0) && /\bis-current\b/.test(c0), c0);
+  check('a mirrored frame is is-mirrored', /\bis-mirrored\b/.test(cm) && !/\bis-current\b/.test(cm), cm);
+  check('an empty frame is is-empty', /\bis-empty\b/.test(ce), ce);
+  const px = await page.evaluate((G) => {
+    const c = document.querySelector(`${G} .cell[data-frame="idle/down/0"] canvas`);
+    const d = c.getContext('2d').getImageData(0, 0, 32, 32).data;
+    const on = (x, y) => d[(y * 32 + x) * 4 + 3] > 0;
+    return { w: c.width, h: c.height, drawn: on(11, 12), blank: on(20, 20) };
+  }, G);
+  check('the cell shows the frame at 32 px with the drawn pixel', px.w === 32 && px.h === 32 && px.drawn && !px.blank, JSON.stringify(px));
+  check('the mirrored cell shows the flipped picture', await page.evaluate((G) => {
+    const d = document.querySelector(`${G} .cell[data-frame="idle/left/0"] canvas`).getContext('2d').getImageData(0, 0, 32, 32).data;
+    return d[(12 * 32 + (31 - 11)) * 4 + 3] > 0 && d[(12 * 32 + 11) * 4 + 3] === 0;
+  }, G));
+
+  // refresh on 'frame' (current moves) and 'history' (a stroke) while open
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/1'));
+  check('the grid follows the open frame', /\bis-current\b/.test(await cls('idle/down/1')) && !/\bis-current\b/.test(await cls('idle/down/0')));
+  check('moving the frame did not close the grid', await isOpen());
+  await page.evaluate(() => window.__gridMark = document.querySelector('#animgrid .cell[data-frame="idle/down/1"]'));
+  await pen(page, [[4, 4], [8, 4]]);
+  check('a stroke while open turns the cell is-drawn', /\bis-drawn\b/.test(await cls('idle/down/1')));
+  check('the cells are reused, not rebuilt', await page.evaluate(() => window.__gridMark === document.querySelector('#animgrid .cell[data-frame="idle/down/1"]')));
+  await page.evaluate(() => { window.__ps.doc.sheet.drafts.push('idle/up/0'); window.__ps.gotoFrame('idle/up/0'); });
+  check('a draft frame is is-draft', /\bis-draft\b/.test(await cls('idle/up/0')), await cls('idle/up/0'));
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+
+  // close from the X button and from Escape
+  check('the X button is at least 44 px and labelled ปิด', await page.evaluate(() => { const q = document.querySelector('#animgrid .ag-close'); const r = q.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 && q.getAttribute('aria-label') === 'ปิด'; }));
+  await page.locator(`${G} .ag-close`).click();
+  check('the X button closes the grid', !(await isOpen()));
+  await page.locator('#framestrip .grid-btn').click();
+  await page.keyboard.press('Escape');
+  check('Escape closes the grid', !(await isOpen()));
+
+  // a tap on a cell jumps there and closes
+  await page.locator('#framestrip .grid-btn').click();
+  await page.locator(`${G} .cell[data-frame="death/up_left/5"]`).click();
+  check('tapping death/up_left/5 opens that frame', (await page.evaluate(() => window.__ps.doc.frame)) === 'death/up_left/5');
+  check('and closes the grid', !(await isOpen()));
+  check('and the strip shows ตาย with 6 frames', await page.evaluate(() => document.querySelector('#framestrip [data-pose="death"]').getAttribute('aria-pressed') === 'true' && document.querySelectorAll('#framestrip .fs-thumb').length === 6));
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+
+  // swipes
+  await swipe('#framestrip', { dy: -70, dx: 6 });
+  check('an upward swipe on the strip opens the grid', await isOpen());
+  await swipe(`${G} .ag-head`, { dy: 70, dx: -5 });
+  check('a downward swipe on the handle closes it', !(await isOpen()));
+  await swipe('#framestrip', { dy: -70, type: 'pen' });
+  check('a pen swipe opens it too', await isOpen());
+  await page.keyboard.press('Escape');
+  await swipe('#framestrip', { dy: -20 });
+  check('a swipe under 40 px does nothing', !(await isOpen()));
+  await swipe('#framestrip', { dy: -60, dx: 70 });
+  check('a diagonal swipe does nothing', !(await isOpen()));
+  await swipe('#framestrip', { dy: -70, ms: 900 });
+  check('a slow swipe (over 500 ms) does nothing', !(await isOpen()));
+  await swipe('#framestrip', { dy: 70 });
+  check('a downward swipe on the strip does nothing', !(await isOpen()));
+  // starting on a thumbnail: opens, but does not also change the frame
+  const f0 = await page.evaluate(() => window.__ps.doc.frame);
+  await swipe('#framestrip [data-frame="idle/down/2"]', { dy: -60 });
+  check('a swipe that starts on a thumbnail opens the grid', await isOpen());
+  check('and does not also jump to that thumbnail', (await page.evaluate(() => window.__ps.doc.frame)) === f0);
+  await page.keyboard.press('Escape');
+  await swipe('#framestrip [data-pose="walk"]', { dy: -60 });
+  check('a swipe that starts on a pose tab does not change the pose', (await page.evaluate(() => window.__ps.doc.frame)) === f0);
+  await page.keyboard.press('Escape');
+  check('the strip lets the browser pan sideways only', (await page.evaluate(() => getComputedStyle(document.getElementById('framestrip')).touchAction)) === 'pan-x');
+
+  // an animal sheet has 8 x (4 + 6 + 6 + 3 + 6) cells, and an image doc has none
+  await page.locator('#framestrip .grid-btn').click();
+  check('the grid is open before a new project replaces the doc', await isOpen());
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'cat', template: 'animal' }));
+  await page.waitForFunction(() => window.__ps.doc.name === 'cat' && document.body.dataset.kind === 'character');
+  check('a new project closes the grid', !(await isOpen()));
+  await page.locator('#framestrip .grid-btn').click();
+  const animalCells = await page.locator(`${G} .cell`).count();
+  const tmpl = await page.evaluate(() => window.__ps.doc.sheet.template);
+  const expect = await page.evaluate(() => { const T = window.__ps.animLib.frameKeys('animal'); return T.length; });
+  check('an animal sheet has one cell per frame of its template', animalCells === expect && tmpl === 'animal', `${animalCells} ${expect}`);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  check('an image doc has no ▦ button and no grid', !(await page.locator('#framestrip .grid-btn').isVisible()) && !(await isOpen()));
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

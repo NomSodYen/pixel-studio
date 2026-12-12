@@ -1,7 +1,7 @@
 // Pixel Studio service worker: precache the whole app, then serve it cache-first (works offline).
 // BUILD must equal BUILD in js/version.js (a unit test enforces it); bumping it makes a new cache
 // and the old one is deleted on activate.
-const BUILD = 'v7-dev-t6-fix2b';
+const BUILD = 'v7-dev-t9';
 const CACHE = 'pixel-studio-' + BUILD;
 
 // The one list of app files. A unit test checks that every entry exists and that every app file
@@ -36,6 +36,7 @@ const PRECACHE = [
   'js/core/storage.js',
   'js/core/tools.js',
   'js/core/viewmath.js',
+  'js/ui/anim-grid.js',
   'js/ui/anim-strip.js',
   'js/ui/anim-pad.js',
   'js/ui/anim-preview.js',
@@ -53,6 +54,7 @@ const PRECACHE = [
   'js/ui/palette-panel.js',
   'js/ui/selbar.js',
   'js/ui/sound.js',
+  'js/ui/swipe.js',
   'js/ui/strings-th.js',
   'js/ui/toolbar.js',
   'js/ui/topbar.js',

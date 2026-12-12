@@ -83,7 +83,7 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
 }
 .lb-text { min-width: 0; overflow-wrap: anywhere; }
 .lb-btn { flex: none; min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
-#framestrip { grid-area: frames; display: none; flex-wrap: nowrap; align-items: center; gap: 6px 10px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
+#framestrip { grid-area: frames; display: none; flex-wrap: nowrap; align-items: center; gap: 6px 10px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; touch-action: pan-x; }
 body[data-kind="character"] #framestrip { display: flex; }
 .fs-pose, .fs-btn, .fs-feet { background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .fs-pose:active:not(:disabled), .fs-btn:active:not(:disabled), .fs-feet:active, .fs-thumb:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
@@ -107,6 +107,35 @@ body[data-kind="character"] #framestrip { display: flex; }
 #framestrip [hidden] { display: none; }
 .feet-pop { display: flex; flex-direction: column; gap: 4px; width: 200px; animation-name: pop-in-up; }
 @keyframes pop-in-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* whole-sheet grid: a sheet over the lower half, above the strip, the palette and the loop preview, below dialogs */
+#animgrid { position: fixed; left: 0; right: 0; bottom: 0; height: 50vh; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; padding-bottom: var(--safe-b); background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo), 0 -8px 0 var(--cloth-hi); animation: sheet-up 160ms ease-out; }
+#animgrid[hidden] { display: none; }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.ag-bar { flex: none; display: flex; align-items: center; height: 48px; }
+.ag-head { flex: 1; min-width: 0; height: 48px; display: flex; align-items: center; justify-content: center; gap: 12px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.ag-grabber { width: 40px; height: 6px; background: var(--cloth-hi); box-shadow: 0 2px 0 var(--cloth-lo); }
+.ag-title { font-size: 15px; color: var(--dust); }
+.ag-close { flex: none; width: 48px; height: 48px; margin-right: calc(4px + var(--safe-r)); display: grid; place-items: center; padding: 0; background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.ag-close:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+.ag-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; padding: 0 8px 8px; scroll-padding: 34px 0 0 66px; }
+.ag-table { position: relative; display: grid; grid-template-columns: 56px repeat(var(--ag-cols, 23), 44px); grid-template-rows: 30px; grid-auto-rows: 44px; gap: 2px; width: max-content; }
+.ag-corner, .ag-pose, .ag-row-label { position: sticky; background: var(--bunker); z-index: 2; }
+.ag-corner { top: 0; left: 0; z-index: 3; }
+.ag-pose { top: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; color: var(--chalk); box-shadow: inset 0 -2px 0 var(--cloth-hi); white-space: nowrap; }
+.ag-pose .num { color: var(--dust); font-size: 11px; margin-left: 4px; }
+.ag-row-label { left: 0; display: flex; align-items: center; font-size: 15px; color: var(--dust); padding-left: 2px; white-space: nowrap; box-shadow: 2px 0 0 var(--bunker); }
+.cell { position: relative; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background-color: var(--cloth-lo); color: var(--chalk); }
+.cell canvas { width: 32px; height: 32px; display: block; image-rendering: pixelated; }
+.cell.pose-start { margin-left: 4px; }
+.cell.is-drawn, .cell.is-draft, .cell.is-mirrored { background-color: #9a9a9a; background-image: linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%), linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.cell.is-empty { box-shadow: inset 0 0 0 1px var(--cloth); }
+.cell.is-draft { outline: 2px dashed var(--lantern); outline-offset: -4px; }
+.cell.is-draft canvas, .cell.is-mirrored canvas { opacity: 0.6; }
+.cell.is-mirrored { background-color: #5b6050; background-image: linear-gradient(45deg, #666b58 25%, transparent 25%, transparent 75%, #666b58 75%), linear-gradient(45deg, #666b58 25%, transparent 25%, transparent 75%, #666b58 75%); }
+.ag-mark { display: none; position: absolute; right: 1px; bottom: 1px; width: 16px; height: 16px; pointer-events: none; }
+.ag-mark svg { width: 16px; height: 16px; display: block; }
+.cell.is-mirrored .ag-mark { display: block; color: var(--bunker); }
+.cell.is-current { outline: 3px solid var(--lantern); outline-offset: -3px; }
 @media (orientation: portrait) { #framestrip { flex-wrap: wrap; } .fs-thumbs { order: 3; flex: 1 1 100%; } }
 
 #workspace {
@@ -311,7 +340,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 30px; background: v
 }
 
 /* ---------- Task 7c: screens, home, sheets, modal, banner, onboarding ---------- */
-body:not([data-screen="editor"]) > :is(#topbar, #toolbar, #workspace, #bottombar, #drawer, #selbar, #framestrip, #anim-overlay) { display: none; }
+body:not([data-screen="editor"]) > :is(#topbar, #toolbar, #workspace, #bottombar, #drawer, #selbar, #framestrip, #anim-overlay, #animgrid) { display: none; }
 body:not([data-screen="home"]) > #home { display: none; }
 .dissolve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; image-rendering: pixelated; }
 

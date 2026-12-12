@@ -1,7 +1,8 @@
 // Frame strip under the canvas (character docs only): pose buttons, thumbnails of the open pose and
-// direction, frame buttons, onion switch, feet menu and the (still hidden) all-directions grid button.
+// direction, frame buttons, onion switch, feet menu and the whole-sheet grid button.
 // The strip never changes the doc itself: it calls api.gotoFrame / api.runOp and re-renders on update().
 import { el, dismissOnOutside } from './dom.js';
+import { onSwipe } from './swipe.js';
 import { icon } from './icons.js';
 import { TH } from './strings-th.js';
 import { SHEET } from '../core/sheet-spec.js';
@@ -29,8 +30,9 @@ export function mountAnimStrip(root, api) {
     update();
   } }, icon('onion'), el('span', { class: 'fs-lbl', text: A.short.onion }));
   const bFeet = el('button', { class: 'fs-feet feet-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', text: A.feet, onclick: () => toggleFeet() });
-  // Stays hidden until the all-directions grid exists (Task 9).
-  const bGrid = el('button', { class: 'fs-btn grid-btn', type: 'button', hidden: true, 'aria-label': A.grid, title: A.grid, onclick: () => api.openGrid() }, icon('grid'));
+  const bGrid = el('button', { class: 'fs-btn grid-btn', type: 'button', 'aria-label': A.grid, title: A.grid, onclick: () => api.openGrid() }, icon('grid'), el('span', { class: 'fs-lbl', text: A.short.grid }));
+  // an upward swipe anywhere on the strip opens the whole-sheet grid too
+  onSwipe(root, 'up', () => { closeFeet(); api.openGrid(); });
   ops.append(bCopy, bLeft, bRight, bClear, bFeet, bOnion, bGrid);
 
   // ---- feet popover (opens above the strip) ----

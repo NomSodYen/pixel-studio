@@ -14,6 +14,7 @@ import { mountLayers } from './ui/layers-panel.js';
 import { mountTopbar } from './ui/topbar.js';
 import { mountMenu, loadSettings, saveSettings } from './ui/menu.js';
 import { mountAnimStrip } from './ui/anim-strip.js';
+import { mountAnimGrid } from './ui/anim-grid.js';
 import { mountDirPad } from './ui/anim-pad.js';
 import { mountAnimPreview } from './ui/anim-preview.js';
 import { setDirMode } from './core/frame-ops.js';
@@ -238,18 +239,24 @@ const preview = mountAnimPreview(document.getElementById('anim-overlay'), {
   settings,
   saveSettings: () => { saveSettings(settings); applySettings(); },
 });
+const grid = mountAnimGrid(document.getElementById('animgrid'), {
+  getDoc: () => session.doc,
+  gotoFrame: (key) => gotoFrame(key),
+});
 const strip = mountAnimStrip(document.getElementById('framestrip'), {
   getDoc: () => session.doc,
   gotoFrame: (key) => gotoFrame(key),
   runOp: runFrameOp,
   settings,
   saveSettings: () => { saveSettings(settings); applySettings(); },
-  openGrid: () => {}, // the all-directions grid arrives with Task 9; its button stays hidden until then
+  openGrid: () => grid.open(),
 });
 document.addEventListener('ps-action', (e) => {
   if (e.detail === 'frame' || e.detail === 'history' || e.detail === 'project-open') {
+    if (e.detail === 'project-open') grid.close();
     refreshOnion();
     strip.update();
+    grid.update();
     dirPad.update();
     preview.update();
   }
@@ -479,6 +486,7 @@ async function goHome() {
   try {
     menu.close();
     if (!(await leaveEditor())) return;
+    grid.close();
     await home.refresh(); // list is current before Home appears (no stale flash)
     setScreen('home');
   } finally { busy = false; }
