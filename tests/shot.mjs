@@ -945,12 +945,137 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   await browser.close();
 }
 
+// R11/R13/R14: on every iPad size, in both orientations, with the layers drawer closed and open, no overlay panel at its
+// default position (pad, linked banner, preview expanded at 3x or collapsed, each with its 4 px shadow) intersects the
+// fitted canvas or another panel; every button is the topmost element at its centre; the canvas is identical on a
+// linked and a non-linked frame; and the pad stays left of the drawer.
+async function overlaySafe(label, launcher, contextOpts, tag) {
+  console.log(`== overlay safety ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  const zoomRow = {};
+  const zoomNow = () => page.evaluate(() => window.__ps.view.view.zoom);
+  const drawer = async (open) => {
+    const isOpen = await page.evaluate(() => document.getElementById('drawer').classList.contains('open'));
+    if (isOpen !== open) { await page.locator('#btn-layers').click(); await page.waitForTimeout(400); }
+  };
+  // image doc zooms first (release-1 fit must not change)
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  for (const open of [false, true]) { await drawer(open); zoomRow[`image drawer ${open ? 'open' : 'closed'}`] = await zoomNow(); }
+  await drawer(false);
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'hero' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+  const probe = () => page.evaluate(() => {
+    const rect = (e) => { const q = e.getBoundingClientRect(); return { l: q.left, t: q.top, r: q.right, b: q.bottom }; };
+    const grow = (a, n) => ({ l: a.l, t: a.t, r: a.r + n, b: a.b + n }); // the 4 px drop shadow falls right and down
+    const hit = (a, c) => !(a.r <= c.l || a.l >= c.r || a.b <= c.t || a.t >= c.b);
+    const cEl = document.getElementById('canvas').getBoundingClientRect();
+    const v = window.__ps.view.view, d = window.__ps.doc;
+    const cv = { l: cEl.left + v.panX, t: cEl.top + v.panY, r: cEl.left + v.panX + d.w * v.zoom, b: cEl.top + v.panY + d.h * v.zoom };
+    const vis = (e) => e && e.offsetParent !== null;
+    const pad = document.querySelector('#anim-overlay .dirpad'), banner = document.querySelector('#anim-overlay .link-banner'), prev = document.querySelector('#anim-overlay .anim-preview');
+    const panels = { pad: rect(pad), prev: grow(rect(prev), 4) };
+    if (vis(banner)) panels.banner = grow(rect(banner), 4);
+    const names = Object.keys(panels);
+    const canvasHits = names.filter((n) => hit(panels[n], cv));
+    const pairHits = [];
+    for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) if (hit(panels[names[i]], panels[names[j]])) pairHits.push(names[i] + '+' + names[j]);
+    const badTop = [];
+    for (const b of document.querySelectorAll('#anim-overlay .dirpad button, #anim-overlay .link-banner button, #anim-overlay .anim-preview button')) {
+      if (!vis(b)) continue;
+      const q = b.getBoundingClientRect();
+      const e = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+      if (e !== b && !b.contains(e)) badTop.push(b.dataset.dir || b.dataset.act || b.className);
+    }
+    const pts = [[(cv.l + cv.r) / 2, (cv.t + cv.b) / 2], [cv.l + 3, cv.t + 3], [cv.r - 3, cv.t + 3], [cv.l + 3, cv.b - 3], [cv.r - 3, cv.b - 3]];
+    const canvasTop = pts.map(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || e.tagName) : 'none'; });
+    const dr = document.getElementById('drawer');
+    const drawerOpen = dr.classList.contains('open');
+    const dl = dr.getBoundingClientRect();
+    const landscapeDrawer = drawerOpen && innerWidth > innerHeight;
+    return { canvasHits, pairHits, badTop, canvasTop, cv, zoom: v.zoom, bannerShown: vis(banner), padInsideDrawer: landscapeDrawer ? rect(pad).r <= dl.left + 0.5 : true, overflow: vis(banner) ? banner.scrollWidth > banner.clientWidth + 1 : false, rect: JSON.stringify(panels) };
+  });
+  let first = true;
+  for (const open of [false, true]) {
+    await drawer(open);
+    const dtag = `${tag} drawer ${open ? 'open' : 'closed'}`;
+    for (const mode of ['3x', 'collapsed']) {
+      // preview state through its own buttons: expanded at 3x, or collapsed to the chip
+      await page.evaluate((mode) => {
+        const root = document.querySelector('#anim-overlay .anim-preview');
+        const click = (sel) => root.querySelector(sel).click();
+        if (root.classList.contains('collapsed')) click('[data-act="expand"]');
+        for (let i = 0; i < 3 && !/3/.test(root.querySelector('[data-act="scale"]').textContent); i++) click('[data-act="scale"]');
+        if (mode === 'collapsed') click('[data-act="collapse"]');
+      }, mode);
+      await page.waitForTimeout(150);
+      await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+      await page.waitForTimeout(100);
+      const free = await probe();
+      await page.evaluate(() => window.__ps.gotoFrame('idle/down_left/0'));
+      await page.waitForTimeout(150);
+      const r = await probe();
+      const ctxs = `${dtag} preview ${mode}`;
+      check(`${ctxs}: banner shows on the linked frame`, r.bannerShown, r.rect);
+      check(`${ctxs}: no panel (pad, banner, preview) intersects the fitted canvas`, r.canvasHits.length === 0, JSON.stringify(r));
+      check(`${ctxs}: no panel intersects another panel`, r.pairHits.length === 0, JSON.stringify(r));
+      check(`${ctxs}: every pad/banner/preview button is the topmost element at its centre`, r.badTop.length === 0, JSON.stringify(r.badTop));
+      check(`${ctxs}: canvas centre and corners hit the canvas`, r.canvasTop.every((h) => h === 'canvas'), JSON.stringify(r.canvasTop));
+      check(`${ctxs}: the canvas rect is the same on a linked and a non-linked frame`, JSON.stringify(free.cv) === JSON.stringify(r.cv) && free.zoom === r.zoom, JSON.stringify([free.cv, r.cv]));
+      check(`${ctxs}: the pad's right edge is left of the drawer`, r.padInsideDrawer, r.rect);
+      check(`${ctxs}: the banner text does not overflow the banner`, !r.overflow);
+      if (first) { first = false; }
+      if (mode === '3x') zoomRow[`character drawer ${open ? 'open' : 'closed'}`] = r.zoom;
+    }
+  }
+  await drawer(false);
+  console.log(`  ${tag} zoom table: ${JSON.stringify(zoomRow)}`);
+  check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
+// the menu popover on a character doc (the ทิศ row), for the owner to look at
+async function charMenuShot() {
+  const browser = await webkit.launch({ headless: true });
+  const ctx = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'hero' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+  await page.locator('#btn-menu').click();
+  await page.locator('.menu-pop').waitFor();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(OUT, 'char-menu.png') });
+  await browser.close();
+}
+
 try {
   await run('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, '7a-chromium.png', 'chromium');
   await run('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, '7a-webkit.png', 'webkit');
   await portrait();
   await charShots('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'char-landscape.png', 'char landscape');
   await charShots('webkit iPad Pro 11 portrait', webkit, { ...devices['iPad Pro 11'] }, 'char-portrait.png', 'char portrait');
+  for (const [name, dev] of [['iPad Pro 11', devices['iPad Pro 11']], ['iPad Pro 11 landscape', devices['iPad Pro 11 landscape']]]) {
+    await overlaySafe(`webkit ${name}`, webkit, { ...dev }, name);
+    const mini = { ...dev, viewport: { width: dev.viewport.width > dev.viewport.height ? 1133 : 744, height: dev.viewport.width > dev.viewport.height ? 744 : 1133 } };
+    // the owner's iPad (8th generation): 810x1080 / 1080x810, DPR 2, touch
+    const ipad8 = { ...dev, viewport: { width: dev.viewport.width > dev.viewport.height ? 1080 : 810, height: dev.viewport.width > dev.viewport.height ? 810 : 1080 } };
+    await overlaySafe(`webkit iPad 8 ${ipad8.viewport.width}x${ipad8.viewport.height}`, webkit, ipad8, `ipad8 ${ipad8.viewport.width}x${ipad8.viewport.height}`);
+    await overlaySafe(`webkit iPad mini-size ${mini.viewport.width}x${mini.viewport.height}`, webkit, mini, `mini ${mini.viewport.width}x${mini.viewport.height}`);
+  }
+  await charMenuShot();
   await sevenC('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');
   await sevenC('webkit iPad Pro 11 landscape', webkit, { ...devices['iPad Pro 11 landscape'] }, 'webkit');
   await noStorage('chromium', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');

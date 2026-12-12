@@ -129,10 +129,15 @@ const input = attachInput({
   onAction,
 });
 
-// Space the overlay panels need above the canvas. fitView already keeps a 24 px margin around the canvas,
-// so the band handed to the view is 24 px smaller: the canvas top still lands at or below the panels' bottom edge.
-const ANIM_BAND_PORTRAIT = 160 - 24; // 8 + pad (3x48 + 2x4 gaps = 152)
-const ANIM_BAND_LANDSCAPE = 60 - 24; // 8 + banner (52)
+// Space the overlay panels need around the canvas, reserved for every character frame (linked or not), whatever the
+// panels' state: fitView already keeps a 24 px margin around the canvas, so each band handed to the view is 24 px smaller
+// than the panel it protects. Portrait: a top band (pad 8+152, preview row 8+136+4 shadow). Landscape: a banner-high top
+// band, a left column for the preview (8+148+4 shadow) and a right column for the pad (8+152+8).
+const FIT_MARGIN = 24;
+const ANIM_TOP_PORTRAIT = 160 - FIT_MARGIN;
+const ANIM_TOP_LANDSCAPE = 60 - FIT_MARGIN; // 8 + banner (52)
+const ANIM_LEFT_LANDSCAPE = 168 - FIT_MARGIN;
+const ANIM_RIGHT_LANDSCAPE = 168 - FIT_MARGIN;
 const drawerEl = document.getElementById('drawer');
 const layersOpen = () => drawerEl.classList.contains('open');
 const portraitMQ = window.matchMedia('(orientation: portrait)');
@@ -143,10 +148,12 @@ function relayout() {
     if (portraitMQ.matches) bottom = drawerEl.offsetHeight;
     else right = view.workspace.getBoundingClientRect().right - (window.innerWidth - drawerEl.offsetWidth);
   }
-  // Character docs keep a band free above the canvas for the direction pad and the linked banner on every
-  // frame (portrait: the pad's height, landscape: the banner's), so the canvas never jumps between frames.
-  const top = animLib.isCharacter(session.doc) ? (portraitMQ.matches ? ANIM_BAND_PORTRAIT : ANIM_BAND_LANDSCAPE) : 0;
-  view.setInset(right, bottom, top);
+  // Character docs reserve room for the overlay panels on every frame, so the canvas never jumps between frames.
+  const char = animLib.isCharacter(session.doc);
+  const portrait = portraitMQ.matches;
+  const top = char ? (portrait ? ANIM_TOP_PORTRAIT : ANIM_TOP_LANDSCAPE) : 0;
+  const left = char && !portrait ? ANIM_LEFT_LANDSCAPE : 0;
+  view.setInset(right + (char && !portrait ? ANIM_RIGHT_LANDSCAPE : 0), bottom, top, left);
   document.getElementById('anim-overlay').style.setProperty('--inset-r', `${right}px`); // the direction pad steps left of the layers drawer
 }
 window.addEventListener('resize', relayout);

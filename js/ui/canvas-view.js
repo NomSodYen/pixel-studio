@@ -23,7 +23,7 @@ export class CanvasView {
     this._selection = null; // null | {x,y,w,h}; use the `selection` accessor
     this.onSelection = null; // (sel|null) => void, called when the rectangle changes
     this.reserveBottom = 0; // room kept free under the fitted canvas (where the selection bar appears)
-    this.inset = { right: 0, bottom: 0, top: 0 }; // workspace area covered by the layers drawer/sheet
+    this.inset = { right: 0, bottom: 0, top: 0, left: 0 }; // workspace area covered by the layers drawer/sheet
     this.cssW = 0;
     this.cssH = 0;
     this.dpr = 1;
@@ -81,24 +81,24 @@ export class CanvasView {
 
   fit() {
     if (!this.doc || !this.cssW) return;
-    this.view = fitView(this.doc.w, this.doc.h, this.cssW - this.inset.right, this.cssH - this.inset.top - this.inset.bottom - this.reserveBottom);
-    if (this.inset.top) this.view = { ...this.view, panY: this.view.panY + this.inset.top }; // fitted below the top band
+    this.view = fitView(this.doc.w, this.doc.h, this.cssW - this.inset.left - this.inset.right, this.cssH - this.inset.top - this.inset.bottom - this.reserveBottom);
+    this.view = { ...this.view, panX: this.view.panX + this.inset.left, panY: this.view.panY + this.inset.top }; // fitted inside the reserved bands
     this._autoFit = true;
     this._dirty = true;
   }
 
   // The drawer/sheet covers `right`/`bottom` px of the workspace. Auto-fit views refit to the
   // visible rest; a manual view is panned just enough to bring the canvas (or as much as fits) into it.
-  // `top` is a band kept free above the canvas (character docs: the direction pad and the linked banner).
-  setInset(right, bottom, top = 0) {
-    this.inset = { right: Math.max(0, right), bottom: Math.max(0, bottom), top: Math.max(0, top) };
+  // `top` / `left` are bands kept free around the canvas (character docs: the pad, the linked banner and the preview).
+  setInset(right, bottom, top = 0, left = 0) {
+    this.inset = { right: Math.max(0, right), bottom: Math.max(0, bottom), top: Math.max(0, top), left: Math.max(0, left) };
     if (!this.doc || !this.cssW) return;
     if (this._autoFit) { this.fit(); return; }
-    if (!this.inset.right && !this.inset.bottom && !this.inset.top) return;
-    const aw = this.cssW - this.inset.right, ah = this.cssH - this.inset.top - this.inset.bottom;
+    if (!this.inset.right && !this.inset.bottom && !this.inset.top && !this.inset.left) return;
+    const aw = this.cssW - this.inset.left - this.inset.right, ah = this.cssH - this.inset.top - this.inset.bottom;
     const dw = this.doc.w * this.view.zoom, dh = this.doc.h * this.view.zoom;
     const place = (pan, d, a) => (d <= a ? Math.min(Math.max(pan, 0), a - d) : Math.min(Math.max(pan, a - d), 0));
-    const panX = place(this.view.panX, dw, aw), panY = this.inset.top + place(this.view.panY - this.inset.top, dh, ah);
+    const panX = this.inset.left + place(this.view.panX - this.inset.left, dw, aw), panY = this.inset.top + place(this.view.panY - this.inset.top, dh, ah);
     if (panX !== this.view.panX || panY !== this.view.panY) {
       this.view = { ...this.view, panX, panY };
       this._dirty = true;
