@@ -14,7 +14,7 @@ const STATES = ['empty', 'drawn', 'draft', 'mirrored'];
 
 export function mountAnimGrid(root, api) {
   const A = TH.anim;
-  const state = { open: false, built: '', cells: new Map(), shown: new Map() };
+  const state = { open: false, built: '', cur: '', cells: new Map(), shown: new Map() };
 
   const closeBtn = el('button', { class: 'ag-close', type: 'button', 'aria-label': A.gridClose, title: A.gridClose, onclick: () => close() }, icon('close'));
   const head = el('div', { class: 'ag-head', title: A.gridHandle },
@@ -36,7 +36,7 @@ export function mountAnimGrid(root, api) {
     state.cells = new Map();
     state.shown = new Map();
     const cols = SHEET.anims.reduce((n, a) => n + framesIn(template, a), 0);
-    table.style.setProperty('--ag-cols', String(cols));
+    table.style.gridTemplateColumns = `56px ${SHEET.anims.map((a) => `48px repeat(${framesIn(template, a) - 1}, 44px)`).join(' ')}`; // a pose's first column is 4 px wider: the gap between poses
     const kids = [el('span', { class: 'ag-corner', 'aria-hidden': 'true' })];
     for (const anim of SHEET.anims) {
       const n = framesIn(template, anim);
@@ -62,15 +62,31 @@ export function mountAnimGrid(root, api) {
   function paint(doc, key, slot, st) {
     if (st === 'empty') { slot.ctx.clearRect(0, 0, 32, 32); return; }
     const img = frameImage(doc, key);
-    slot.ctx.putImageData(new ImageData(new Uint8ClampedArray(img.data.buffer.slice(img.data.byteOffset, img.data.byteOffset + img.data.byteLength)), 32, 32), 0, 0);
+    slot.ctx.putImageData(new ImageData(new Uint8ClampedArray(img.data.buffer, img.data.byteOffset, img.data.byteLength), 32, 32), 0, 0);
   }
 
-  function update() {
+  function markCurrent(doc) {
+    for (const key of [state.cur, doc.frame]) {
+      const slot = state.cells.get(key);
+      if (!slot) continue;
+      const cur = key === doc.frame;
+      slot.cell.classList.toggle('is-current', cur);
+      slot.cell.setAttribute('aria-current', String(cur));
+      const was = state.shown.get(key);
+      if (was) was.cur = cur;
+    }
+    state.cur = doc.frame;
+  }
+
+  // why = the ps-action name. 'frame' never changes pixels, so it only moves the current mark.
+  function update(why) {
     const doc = api.getDoc();
     if (!doc || !isCharacter(doc)) { close(); return; }
     if (!state.open) return;
     const id = `${doc.id}|${doc.sheet.template}`;
+    if (why === 'frame' && state.built === id) { markCurrent(doc); return; }
     if (state.built !== id) { build(doc); state.built = id; }
+    state.cur = doc.frame;
     for (const [key, slot] of state.cells) {
       const st = cellState(doc, key);
       const cur = key === doc.frame;
@@ -119,8 +135,8 @@ export function mountAnimGrid(root, api) {
   function onKey(e) { if (e.key === 'Escape') close(); }
 
   function pick(key) {
+    close(); // first, so the 'frame' event does not refresh a sheet that is going away
     api.gotoFrame(key);
-    close();
   }
 
   return { open, close, update, isOpen: () => state.open };

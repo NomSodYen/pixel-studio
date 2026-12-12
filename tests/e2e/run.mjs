@@ -986,7 +986,7 @@ async function charGrid(b) {
   await pen(page, [[4, 4], [8, 4]]);
   check('a stroke while open turns the cell is-drawn', /\bis-drawn\b/.test(await cls('idle/down/1')));
   check('the cells are reused, not rebuilt', await page.evaluate(() => window.__gridMark === document.querySelector('#animgrid .cell[data-frame="idle/down/1"]')));
-  await page.evaluate(() => { window.__ps.doc.sheet.drafts.push('idle/up/0'); window.__ps.gotoFrame('idle/up/0'); });
+  await page.evaluate(() => { window.__ps.doc.sheet.drafts.push('idle/up/0'); window.__ps.gotoFrame('idle/up/0'); document.dispatchEvent(new CustomEvent('ps-action', { detail: 'history' })); });
   check('a draft frame is is-draft', /\bis-draft\b/.test(await cls('idle/up/0')), await cls('idle/up/0'));
   await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
 
@@ -1004,6 +1004,44 @@ async function charGrid(b) {
   check('tapping death/up_left/5 opens that frame', (await page.evaluate(() => window.__ps.doc.frame)) === 'death/up_left/5');
   check('and closes the grid', !(await isOpen()));
   check('and the strip shows ตาย with 6 frames', await page.evaluate(() => document.querySelector('#framestrip [data-pose="death"]').getAttribute('aria-pressed') === 'true' && document.querySelectorAll('#framestrip .fs-thumb').length === 6));
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+
+  // a layers drawer opened while the sheet is open must not end up hidden under it
+  await page.locator('#framestrip .grid-btn').click();
+  await page.locator('#btn-layers').click();
+  check('opening the layers drawer closes the grid', !(await isOpen()));
+  await page.waitForTimeout(500); // the drawer slides in
+  const drawerHit = await page.evaluate(() => { const d = document.getElementById('drawer'), q = d.getBoundingClientRect(); const pts = [0.2, 0.5, 0.8].map((f) => document.elementFromPoint((q.left + q.right) / 2, q.top + q.height * f)); return { open: d.classList.contains('open'), h: Math.round(q.height), ok: pts.every((p) => p && d.contains(p)) }; });
+  check('and the drawer is open and hittable', drawerHit.open && drawerHit.h > 100 && drawerHit.ok, JSON.stringify(drawerHit));
+  await page.locator('#btn-layers').click();
+
+  // first-of-pose cells keep their full 44 px: 1 px inside either edge still hits the cell itself
+  await page.locator('#framestrip .grid-btn').click();
+  await page.waitForTimeout(400); // the sheet slides up
+  const edges = await page.evaluate((G) => ['idle/down/0', 'walk/down/0', 'attack/up/0', 'hurt/left/0', 'death/right/0'].map((k) => {
+    const c = document.querySelector(`${G} .cell[data-frame="${k}"]`);
+    c.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = c.getBoundingClientRect(), y = (r.top + r.bottom) / 2;
+    const l = document.elementFromPoint(r.left + 1, y), rt = document.elementFromPoint(r.right - 1, y);
+    return { k, w: r.width, l: l === c || c.contains(l), r: rt === c || c.contains(rt) };
+  }), G);
+  check('first-of-pose cells are 44 px wide and hittable 1 px inside both edges', edges.every((x) => x.w >= 43.5 && x.l && x.r), JSON.stringify(edges));
+  // a repaint costs 184 putImageData calls: moving the frame or tapping a cell must not repaint anything
+  await page.evaluate(() => { window.__puts = 0; const o = CanvasRenderingContext2D.prototype.putImageData; CanvasRenderingContext2D.prototype.putImageData = function (...a) { if (this.canvas.closest('#animgrid')) window.__puts++; return o.apply(this, a); }; });
+  await page.evaluate(() => window.__ps.gotoFrame('walk/down/0'));
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  check('moving the frame while open repaints no cell', (await page.evaluate(() => window.__puts)) === 0, String(await page.evaluate(() => window.__puts)));
+  // a draft cue that is not the orange of the current frame, on a draft that is the current frame too
+  await page.evaluate(() => { window.__ps.doc.sheet.drafts.push('idle/up/0'); window.__ps.gotoFrame('idle/up/0'); document.dispatchEvent(new CustomEvent('ps-action', { detail: 'history' })); });
+  const cue = await page.evaluate((G) => {
+    const c = document.querySelector(`${G} .cell[data-frame="idle/up/0"]`), a = getComputedStyle(c, '::after'), s = getComputedStyle(c);
+    const other = document.querySelector(`${G} .cell[data-frame="idle/up/1"]`);
+    return { cur: c.classList.contains('is-current') && c.classList.contains('is-draft'), after: a.content, border: a.borderTopColor, style: a.borderTopStyle, outline: s.outlineColor, noChecker: s.backgroundImage === 'none', otherAfter: getComputedStyle(other, '::after').content };
+  }, G);
+  check('a draft frame shows a dashed cue that is not the current outline colour, even when current', cue.cur && cue.after !== 'none' && cue.style === 'dashed' && cue.border !== cue.outline && cue.otherAfter === 'none' && cue.noChecker, JSON.stringify(cue));
+  await page.evaluate(() => { window.__ps.gotoFrame('idle/down/0'); window.__puts = 0; });
+  await page.locator(`${G} .cell[data-frame="walk/down/0"]`).click();
+  check('tapping a cell closes the sheet and repaints nothing', !(await isOpen()) && (await page.evaluate(() => window.__puts)) === 0, String(await page.evaluate(() => window.__puts)));
   await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
 
   // swipes
@@ -1031,7 +1069,29 @@ async function charGrid(b) {
   await swipe('#framestrip [data-pose="walk"]', { dy: -60 });
   check('a swipe that starts on a pose tab does not change the pose', (await page.evaluate(() => window.__ps.doc.frame)) === f0);
   await page.keyboard.press('Escape');
-  check('the strip lets the browser pan sideways only', (await page.evaluate(() => getComputedStyle(document.getElementById('framestrip')).touchAction)) === 'pan-x');
+  // the same with a trusted mouse drag: it really produces a click, so only the swallow keeps the thumbnail from being tapped
+  const mouseSwipe = async (sel) => {
+    const q = await page.locator(sel).boundingBox();
+    const x = q.x + q.width / 2, y = q.y + q.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 30, { steps: 3 }); await page.mouse.move(x, y - 60, { steps: 3 }); await page.mouse.up();
+  };
+  await mouseSwipe('#framestrip [data-frame="idle/down/2"]');
+  check('a real mouse swipe from a thumbnail opens the grid but does not tap the thumbnail', (await isOpen()) && (await page.evaluate(() => window.__ps.doc.frame)) === f0);
+  await page.keyboard.press('Escape');
+  await mouseSwipe('#framestrip [data-pose="walk"]');
+  check('a real mouse swipe from a pose tab does not switch the pose', (await isOpen()) && (await page.evaluate(() => window.__ps.doc.frame)) === f0);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.locator('#framestrip [data-frame="idle/down/1"]').click();
+  check('and a normal tap right after still works', (await page.evaluate(() => window.__ps.doc.frame)) === 'idle/down/1');
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  // a release that never arrives must not turn swipes off for good
+  await page.evaluate(() => document.getElementById('framestrip').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 40, pointerType: 'touch', isPrimary: true, bubbles: true, clientX: 300, clientY: 700, buttons: 1 })));
+  await page.waitForTimeout(650);
+  await swipe('#framestrip', { dy: -70 });
+  check('a lost pointerup does not disable the swipe', await isOpen());
+  await page.keyboard.press('Escape');
+  check('the strip, its thumbnail group and a thumbnail let the browser pan sideways only', JSON.stringify(await page.evaluate(() => ['#framestrip', '#framestrip .fs-thumbs', '#framestrip .fs-thumb'].map((s) => getComputedStyle(document.querySelector(s)).touchAction))) === '["pan-x","pan-x","pan-x"]');
 
   // an animal sheet has 8 x (4 + 6 + 6 + 3 + 6) cells, and an image doc has none
   await page.locator('#framestrip .grid-btn').click();

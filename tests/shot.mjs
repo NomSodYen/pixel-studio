@@ -1086,6 +1086,7 @@ async function stripStable(label, launcher, contextOpts, tag) {
     const poseCy = [...document.querySelectorAll('#framestrip .fs-pose, #framestrip .fs-btn, #framestrip .fs-feet')].filter((b) => b.offsetParent !== null).map(cy);
     return { bad, oneRow: Math.max(...cys) - Math.min(...cys) <= 12, row1: Math.max(...poseCy) - Math.min(...poseCy) <= 12, n: tapBtns.length, stripH: Math.round(st.height) };
   });
+  let g0h = 0;
   const cases = [['human', ['attack', 'death', 'hurt', 'walk']], ['animal', ['walk', 'attack', 'death']]];
   for (const [template, poses] of cases) {
     await page.evaluate((t) => window.__ps.newProject({ kind: 'character', name: 'c', template: t }), template);
@@ -1093,6 +1094,7 @@ async function stripStable(label, launcher, contextOpts, tag) {
     await page.locator('#framestrip [data-pose="idle"]').click();
     await page.waitForTimeout(200);
     const g0 = await geo();
+    g0h = g0.h;
     const lay0 = await layout();
     check(`${tag} ${template}: pose tabs and op buttons are fully visible and tappable`, lay0.bad.length === 0 && lay0.n >= 10, JSON.stringify(lay0));
     if (landscape) check(`${tag} ${template}: landscape strip is one row on idle`, lay0.oneRow && g0.h <= 84, JSON.stringify([lay0, g0]));
@@ -1138,6 +1140,7 @@ async function stripStable(label, launcher, contextOpts, tag) {
   });
   const lay = await layout();
   const gNow = await geo();
+  check(`${tag}: with ▦ the strip is ${landscape ? 'one row (at most 84 px)' : 'two rows (at most 150 px)'} high and its layout is still the idle one`, gNow.h === g0h && gNow.h <= (landscape ? 84 : 150), JSON.stringify([gNow, g0h]));
   console.log(`  ${tag}: with the real ▦ strip height ${gNow.h}, row1 ${lay.row1}, oneRow ${lay.oneRow}, ▦ ${JSON.stringify(gb)}`);
   check(`${tag}: ▦ is visible, labelled ทั้งตัว, at least 44 px, inside the viewport and hittable`, gb.shown && gb.w >= 44 && gb.h >= 44 && gb.inside && gb.hittable && gb.label === 'ทั้งตัว' && gb.aria === 'ตารางทั้งตัว', JSON.stringify(gb));
   check(`${tag}: with ▦ nothing wraps or is clipped${landscape ? ' (one row)' : ''}`, lay.bad.length === 0 && (landscape ? lay.oneRow : lay.row1 || contextOpts.viewport.width < 800), JSON.stringify(lay));
@@ -1182,7 +1185,7 @@ async function gridShots(label, launcher, contextOpts, file, tag) {
     return {
       top: Math.round(q.top), bottom: Math.round(q.bottom), left: Math.round(q.left), right: Math.round(q.right), vh: innerHeight, vw: innerWidth,
       n: cells.length, small, closeW: x.width, closeH: x.height, closeHit: hit(g.querySelector('.ag-close')), closeInside: x.right <= innerWidth + 0.5 && x.top >= q.top - 0.5,
-      scrollW: sc.scrollWidth, clientW: sc.clientWidth, scrollH: sc.scrollHeight, clientH: sc.clientHeight, zGrid: z(g), zOverlay: z(document.getElementById('anim-overlay')), zSel: 5,
+      scrollW: sc.scrollWidth, clientW: sc.clientWidth, scrollH: sc.scrollHeight, clientH: sc.clientHeight, zGrid: z(g), zOverlay: z(document.getElementById('anim-overlay')), zSel: z(document.getElementById('selbar')),
       zOverlayDlg: z(document.getElementById('overlay')),
       sw: document.documentElement.scrollWidth,
     };
@@ -1193,7 +1196,7 @@ async function gridShots(label, launcher, contextOpts, file, tag) {
   check(`${tag}: the sheet is above the strip, the loop preview and the selection bar, below dialogs`, geo.zGrid > geo.zOverlay && geo.zGrid > geo.zSel && geo.zGrid < geo.zOverlayDlg, JSON.stringify(geo));
   check(`${tag}: the ✕ button is at least 44 px, inside and hittable`, geo.closeW >= 44 && geo.closeH >= 44 && geo.closeHit && geo.closeInside, JSON.stringify(geo));
   check(`${tag}: the page itself does not scroll sideways`, geo.sw <= geo.vw + 1, JSON.stringify(geo));
-  check(`${tag}: the sheet scrolls sideways (23 columns of 44+ px do not fit)`, geo.scrollW > geo.clientW, JSON.stringify(geo));
+  check(`${tag}: the sheet scrolls sideways when 23 columns of 44+ px do not fit`, geo.scrollW > geo.clientW || geo.scrollW <= geo.vw, JSON.stringify(geo));
   const canvasTop = await page.evaluate(() => { const c = document.getElementById('canvas').getBoundingClientRect(); return { top: c.top, bottom: c.bottom }; });
   check(`${tag}: the canvas area above the sheet is unchanged`, JSON.stringify(await page.evaluate(() => { const q = document.getElementById('framestrip').getBoundingClientRect(); return { top: q.top, h: q.height }; })) === JSON.stringify(stripBefore) && canvasTop.top < geo.top, JSON.stringify([stripBefore, canvasTop, geo.top]));
   // every cell reachable: scroll to each corner and hit-test the corner cell (not covered by the sticky headers or the sheet edge)
@@ -1205,12 +1208,13 @@ async function gridShots(label, launcher, contextOpts, file, tag) {
       const r = c.getBoundingClientRect(), s = sc.getBoundingClientRect();
       const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
       const hdr = document.querySelector(`${G} .ag-pose`).getBoundingClientRect(), lab = document.querySelector(`${G} .ag-row-label`).getBoundingClientRect();
-      return { hit: !!hit && c.contains(hit), inside: r.left >= s.left - 0.5 && r.right <= s.right + 0.5 && r.top >= s.top - 0.5 && r.bottom <= s.bottom + 0.5, underHeader: r.top < hdr.bottom - 0.5, underLabel: r.left < lab.right - 0.5 };
+      const edge = document.elementFromPoint(r.right - 1, (r.top + r.bottom) / 2), edgeL = document.elementFromPoint(r.left + 1, (r.top + r.bottom) / 2);
+      return { w: Math.round(r.width * 10) / 10, edgeR: !!edge && c.contains(edge), edgeL: !!edgeL && c.contains(edgeL), hit: !!hit && c.contains(hit), inside: r.left >= s.left - 0.5 && r.right <= s.right + 0.5 && r.top >= s.top - 0.5 && r.bottom <= s.bottom + 0.5, underHeader: r.top < hdr.bottom - 0.5, underLabel: r.left < lab.right - 0.5 };
     }, [G, key]);
   };
-  for (const [name, key] of [['top-left', 'idle/down/0'], ['top-right', 'death/down/5'], ['bottom-left', 'idle/down_left/0'], ['bottom-right', 'death/down_left/5']]) {
+  for (const [name, key] of [['pose-start walk', 'walk/down/0'], ['pose-start attack', 'attack/up/0'], ['top-left', 'idle/down/0'], ['top-right', 'death/down/5'], ['bottom-left', 'idle/down_left/0'], ['bottom-right', 'death/down_left/5']]) {
     const c = await corner(key);
-    check(`${tag}: ${name} cell is reachable and hittable`, c.hit && c.inside && !c.underHeader && !c.underLabel, JSON.stringify(c));
+    check(`${tag}: ${name} cell is reachable, 44 px wide to the pixel (hittable 1 px inside both edges)`, c.hit && c.edgeR && c.edgeL && c.w >= 43.5 && c.inside && !c.underHeader && !c.underLabel, JSON.stringify(c));
   }
   await page.evaluate((G) => { const sc = document.querySelector(`${G} .ag-scroll`); sc.scrollLeft = 0; sc.scrollTop = 0; }, G);
   await page.waitForTimeout(150);
@@ -1404,6 +1408,9 @@ try {
   }
   for (const dev of [devices['iPad Pro 11 landscape'], devices['iPad Pro 11']]) {
     const land = dev.viewport.width > dev.viewport.height;
+    const mini = { ...dev, viewport: { width: land ? 1133 : 744, height: land ? 744 : 1133 } };
+    await gridShots(`webkit iPad Pro 11 ${dev.viewport.width}x${dev.viewport.height}`, webkit, { ...dev }, `char-grid-pro11-${land ? 'landscape' : 'portrait'}.png`, `grid pro11 ${dev.viewport.width}x${dev.viewport.height}`);
+    await gridShots(`webkit iPad mini-size ${mini.viewport.width}x${mini.viewport.height}`, webkit, mini, `char-grid-mini-${land ? 'landscape' : 'portrait'}.png`, `grid mini ${mini.viewport.width}x${mini.viewport.height}`);
     const ipad8 = { ...dev, viewport: { width: land ? 1080 : 810, height: land ? 810 : 1080 } };
     await gridShots(`webkit iPad 8 ${ipad8.viewport.width}x${ipad8.viewport.height}`, webkit, ipad8, land ? 'char-grid-landscape.png' : 'char-grid-portrait.png', `grid ipad8 ${ipad8.viewport.width}x${ipad8.viewport.height}`);
   }

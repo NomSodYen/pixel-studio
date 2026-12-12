@@ -27,8 +27,10 @@ export function onSwipe(node, dir, fn) {
     setTimeout(stop, 350);
     fn();
   };
-  const cancel = (e) => { if (t && e.pointerId === t.id) { t = null; window.removeEventListener('pointerup', end, true); window.removeEventListener('pointercancel', cancel, true); } };
+  const drop = () => { t = null; window.removeEventListener('pointerup', end, true); window.removeEventListener('pointercancel', cancel, true); };
+  const cancel = (e) => { if (t && e.pointerId === t.id) drop(); };
   node.addEventListener('pointerdown', (e) => {
+    if (t && e.timeStamp - t.at > MAX_MS) drop(); // a release that never arrived must not disable swipes for good
     if (t || (e.pointerType === 'mouse' && e.button !== 0)) return;
     t = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp };
     window.addEventListener('pointerup', end, true);

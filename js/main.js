@@ -260,13 +260,14 @@ document.addEventListener('ps-action', (e) => {
     if (e.detail === 'project-open') grid.close();
     refreshOnion();
     strip.update();
-    grid.update();
+    grid.update(e.detail);
     dirPad.update();
     preview.update();
   }
 });
 // registered after the layers panel so the drawer has re-rendered before we measure it
 document.addEventListener('ps-action', (e) => {
+  if (e.detail === 'layers-toggle') grid.close(); // the drawer (z 20) would open hidden under the sheet (z 30)
   if (e.detail === 'layers-toggle' || e.detail === 'history' || e.detail === 'layer' || e.detail === 'banner' || e.detail === 'project-open') relayout();
 });
 
