@@ -801,10 +801,124 @@ async function charDirs(b) {
   await browser.close();
 }
 
+
+// Task 8: loop preview. Playback at the pose's fps, scale button, drawn pixels, drag + reload, collapse.
+async function charPreview(b) {
+  console.log(`-- charPreview loop preview (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'prev' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const P = '#anim-overlay .anim-preview';
+  const scaleBtn = page.locator(`${P} [data-act="scale"]`);
+  check('the preview panel is visible for a character', await page.locator(P).isVisible());
+  check('the preview state is exposed', await page.evaluate(() => !!window.__ps.preview && typeof window.__ps.preview.ticks === 'number'));
+
+  // playback: idle is 5 fps, so >= 3 ticks after 900 ms
+  const t0 = await page.evaluate(() => window.__ps.preview.ticks);
+  await page.waitForTimeout(900);
+  const t1 = await page.evaluate(() => window.__ps.preview.ticks);
+  check('idle plays at about 5 fps (ticks >= 3 after 900 ms)', t1 - t0 >= 3, `${t0} -> ${t1}`);
+
+  // scale button: 2 (default) -> 3 -> 1 -> 2, canvas CSS size = 32 x scale
+  const cssSize = () => page.evaluate((P) => { const c = document.querySelector(P + ' canvas.ap-img'); return [parseFloat(getComputedStyle(c).width), parseFloat(getComputedStyle(c).height)]; }, P);
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const sc = await page.evaluate(() => window.__ps.preview.scale);
+    const [w, h] = await cssSize();
+    seen.push([sc, w, h, (await scaleBtn.textContent()).trim()]);
+    await scaleBtn.click();
+  }
+  check('scale cycles 2 -> 3 -> 1 -> 2 and the canvas is 32 x scale CSS px', JSON.stringify(seen.map((x) => x[0])) === '[2,3,1,2]' && seen.every(([sc, w, h]) => w === 32 * sc && h === 32 * sc), JSON.stringify(seen));
+  check('the scale button shows its value', seen.every(([sc, , , t]) => t === `${sc}×`), JSON.stringify(seen));
+  check('the scale is saved in the settings', (await page.evaluate(() => JSON.parse(localStorage.getItem('ps.settings')).previewScale)) === 3);
+
+  // a drawn pixel shows in the preview canvas at the matching spot (read while frame 0 is the one on show)
+  await pen(page, [[10, 12], [12, 12]]);
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => {
+    const p = window.__ps.preview;
+    if (p.index !== 0) return false;
+    const c = document.querySelector('#anim-overlay .anim-preview canvas.ap-img');
+    const d = c.getContext('2d').getImageData(0, 0, 32, 32).data;
+    return d[(12 * 32 + 11) * 4 + 3] !== 0;
+  }, null, { timeout: 4000, polling: 20 });
+  const px = await page.evaluate(() => {
+    const c = document.querySelector('#anim-overlay .anim-preview canvas.ap-img');
+    const d = c.getContext('2d').getImageData(0, 0, 32, 32).data;
+    const at = (x, y) => Array.from(d.slice((y * 32 + x) * 4, (y * 32 + x) * 4 + 4));
+    const ref = window.__ps.animLib.frameImage(window.__ps.doc, 'idle/down/0').data;
+    const r = ref[12 * 32 + 11];
+    return { got: at(11, 12), want: [r & 255, (r >> 8) & 255, (r >>> 16) & 255, r >>> 24], blank: at(20, 20), index: window.__ps.preview.index };
+  });
+  check('the drawn pixel colour appears in the preview at the same spot', px.got.join() === px.want.join() && px.got[3] === 255 && px.blank[3] === 0, JSON.stringify(px));
+
+  // a non-looping pose plays through, holds, restarts
+  await page.locator('#framestrip [data-pose="attack"]').click();
+  await page.waitForFunction(() => window.__ps.preview.index === 5, null, { timeout: 3000, polling: 20 });
+  const tHold = await page.evaluate(() => performance.now());
+  await page.waitForFunction(() => window.__ps.preview.index === 0, null, { timeout: 3000, polling: 20 });
+  const held = (await page.evaluate(() => performance.now())) - tHold;
+  check('attack (no loop) holds its last frame about 500 ms, then restarts', held >= 350 && held <= 900, `${Math.round(held)} ms`);
+  await page.locator('#framestrip [data-pose="idle"]').click();
+
+  // toggles
+  const box = page.locator(`${P} [data-act="box"]`), feet = page.locator(`${P} [data-act="feet"]`);
+  check('กรอบตัว is off and จุดเท้า is on by default', (await box.getAttribute('aria-pressed')) === 'false' && (await feet.getAttribute('aria-pressed')) === 'true');
+  await box.click();
+  await feet.click();
+  const st = await page.evaluate(() => JSON.parse(localStorage.getItem('ps.settings')));
+  check('the toggles flip and are saved', (await box.getAttribute('aria-pressed')) === 'true' && (await feet.getAttribute('aria-pressed')) === 'false' && st.previewBox === true && st.previewFeet === false, JSON.stringify(st));
+  await box.click();
+  await feet.click();
+
+  // drag by the header, survives a reload
+  const rect = () => page.evaluate((P) => { const q = document.querySelector(P).getBoundingClientRect(); const o = document.getElementById('anim-overlay').getBoundingClientRect(); return { x: Math.round(q.left - o.left), y: Math.round(q.top - o.top) }; }, P);
+  const r0 = await rect();
+  const hb = await page.locator(`${P} .ap-head`).boundingBox();
+  const hx = hb.x + 12, hy = hb.y + hb.height / 2;
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.mouse.move(hx + 40, hy + 30, { steps: 4 });
+  await page.mouse.move(hx + 80, hy + 60, { steps: 4 });
+  await page.mouse.up();
+  const r1 = await rect();
+  check('dragging the header moves the panel', Math.abs(r1.x - (r0.x + 80)) <= 1 && Math.abs(r1.y - (r0.y + 60)) <= 1, JSON.stringify([r0, r1]));
+  const saved = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('ps.settings')); return [s.previewX, s.previewY]; });
+  check('the position is saved', Math.abs(saved[0] - r1.x) <= 1 && Math.abs(saved[1] - r1.y) <= 1, JSON.stringify([saved, r1]));
+  await settle(page);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps, null, { timeout: 10000 });
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'prev2' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const r2 = await rect();
+  check('the position survives a reload', Math.abs(r2.x - r1.x) <= 1 && Math.abs(r2.y - r1.y) <= 1, JSON.stringify([r1, r2]));
+
+  // collapse and expand
+  await page.locator(`${P} [data-act="collapse"]`).click();
+  const chip = await page.evaluate((P) => { const e = document.querySelector(P); const q = e.getBoundingClientRect(); return { w: Math.round(q.width), h: Math.round(q.height), cls: e.classList.contains('collapsed') }; }, P);
+  check('ย่อ collapses it to a 44x44 chip', chip.cls && chip.w === 44 && chip.h === 44, JSON.stringify(chip));
+  check('the collapsed state is saved', (await page.evaluate(() => JSON.parse(localStorage.getItem('ps.settings')).previewCollapsed)) === true);
+  const tc0 = await page.evaluate(() => window.__ps.preview.ticks);
+  await page.waitForTimeout(500);
+  check('a collapsed preview does not keep animating', (await page.evaluate(() => window.__ps.preview.ticks)) === tc0);
+  await page.locator(`${P} [data-act="expand"]`).click();
+  check('the chip expands again', !(await page.locator(P).evaluate((e) => e.classList.contains('collapsed'))) && (await page.locator(`${P} [data-act="scale"]`).isVisible()));
+  await page.waitForTimeout(500);
+  check('and the animation runs again', (await page.evaluate(() => window.__ps.preview.ticks)) > tc0);
+
+  // image docs have no preview
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home');
+  await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img' }));
+  check('an image doc shows no preview', !(await page.locator(P).isVisible()));
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

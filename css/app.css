@@ -66,6 +66,25 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
   /* the band is as tall as the pad: the banner fills the space left of it, centred, and may wrap */
   .link-banner { left: 8px; right: calc(168px + var(--inset-r, 0px)); width: fit-content; max-width: none; margin: 0 auto; transform: none; }
 }
+/* loop preview: landscape = a narrow column in the left margin beside the canvas, portrait = a row in the top band left of the banner */
+.anim-preview { position: absolute; left: 8px; top: 8px; box-sizing: border-box; padding: 4px; background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); }
+.ap-head { height: 28px; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; background: var(--cloth-lo); font-size: 15px; line-height: 1; color: var(--dust); }
+.ap-body { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ap-stage { position: relative; flex: none; width: 96px; height: 96px; display: grid; place-items: center; background-color: #9a9a9a; background-image: linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%), linear-gradient(45deg, #bdbdbd 25%, transparent 25%, transparent 75%, #bdbdbd 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.ap-img, .ap-over { grid-area: 1 / 1; display: block; image-rendering: pixelated; pointer-events: none; }
+.ap-btns { display: grid; grid-template-columns: repeat(2, 68px); grid-auto-rows: 44px; gap: 4px; }
+.ap-btn, .ap-chip { background: var(--cloth); color: var(--chalk); font-size: 15px; white-space: nowrap; padding: 0 4px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
+.ap-btn:active, .ap-chip:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+.ap-btn[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
+.ap-btn[aria-pressed="true"]:active, .ap-btn[aria-pressed="true"].pressed { box-shadow: inset 2px 2px 0 #b9831a, inset -2px -2px 0 #ffd98a; }
+.ap-chip { display: none; width: 44px; height: 44px; padding: 0; }
+.anim-preview.collapsed { padding: 0; width: 44px; height: 44px; }
+.anim-preview.collapsed :is(.ap-head, .ap-body) { display: none; }
+.anim-preview.collapsed .ap-chip { display: block; }
+@media (orientation: portrait) {
+  .ap-body { flex-direction: row; align-items: flex-start; gap: 4px; }
+  .link-banner { left: 264px; right: calc(168px + var(--inset-r, 0px)); margin: 0; }
+}
 .lb-btn { min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
 #framestrip { grid-area: frames; display: none; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
 body[data-kind="character"] #framestrip { display: flex; }
@@ -298,7 +317,7 @@ body:not([data-screen="home"]) > #home { display: none; }
 /* shared bevel buttons (inverted + 1px drop while pressed; .pressed mirrors :active for pen/touch) */
 .cta, .mbtn, .preset, .obtn { background: var(--cloth); color: var(--chalk); font-size: 15px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .cta:active, .mbtn:active, .preset:active, .obtn:active, :is(.cta, .mbtn, .preset, .obtn, .card-more).pressed { transform: translateY(1px); box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
-:is(.tile, .tbtn, .plus, .lbtn, .seg, .pop-item, .row-btn, .row-toggle, .sbtn).pressed { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+:is(.tile, .tbtn, .plus, .lbtn, .seg, .pop-item, .row-btn, .row-toggle, .sbtn, .ap-btn, .ap-chip).pressed { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
 :is(.tile, .tbtn, .plus, .lbtn, .pop-item, .sbtn).pressed > * { transform: translateY(1px); }
 .ibtn.pressed .icon { transform: translateY(1px); }
 .cta, .mbtn.primary, .preset[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }

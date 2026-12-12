@@ -860,6 +860,51 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   check(`${tag}: linked frame shows the banner`, ov.bannerShown, JSON.stringify(ov));
   check(`${tag}: neither the pad nor the banner covers the fitted canvas (linked frame)`, !ov.padHit && !ov.bannerHit, JSON.stringify(ov));
   check(`${tag}: pad and banner buttons are at least 44 px, zoom is an integer (linked frame)`, ov.minBtn >= 43.5 && Number.isInteger(ov.zoom), JSON.stringify(ov));
+  // Task 8 / R13: the loop preview (default position) never covers the fitted canvas, the pad or the banner, in
+  // either orientation, with and without the layers drawer; drawing still works (hit test); buttons are >= 44 px
+  const previewGeo = () => page.evaluate(() => {
+    const rect = (e) => { const q = e.getBoundingClientRect(); return { l: q.left, t: q.top, r: q.right, b: q.bottom }; };
+    const hit = (a, b) => !(a.r <= b.l || a.l >= b.r || a.b <= b.t || a.t >= b.b);
+    const c = document.getElementById('canvas').getBoundingClientRect();
+    const v = window.__ps.view.view, d = window.__ps.doc;
+    const cv = { l: c.left + v.panX, t: c.top + v.panY, r: c.left + v.panX + d.w * v.zoom, b: c.top + v.panY + d.h * v.zoom };
+    const panel = document.querySelector('#anim-overlay .anim-preview');
+    if (!panel || panel.offsetParent === null) return { shown: false };
+    const pr = rect(panel), pad = rect(document.querySelector('#anim-overlay .dirpad'));
+    const ban = document.querySelector('#anim-overlay .link-banner');
+    const br = ban && ban.offsetParent !== null ? rect(ban) : null;
+    const pts = [[(cv.l + cv.r) / 2, (cv.t + cv.b) / 2], [cv.l + 3, cv.t + 3], [cv.r - 3, cv.t + 3], [cv.l + 3, cv.b - 3], [cv.r - 3, cv.b - 3]];
+    const hits = pts.map(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || e.tagName) : 'none'; });
+    const btns = [...panel.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => { const q = b.getBoundingClientRect(); return { n: b.dataset.act || b.className, w: Math.round(q.width), h: Math.round(q.height), t: b.textContent.trim() }; });
+    return { shown: true, panel: pr, coversCanvas: hit(pr, cv), coversPad: hit(pr, pad), coversBanner: br ? hit(pr, br) : false, banner: !!br, inView: pr.l >= 0 && pr.t >= 0 && pr.r <= innerWidth && pr.b <= innerHeight, hits, btns, zoom: v.zoom, collapsed: panel.classList.contains('collapsed'), dragged: window.__ps.settings.previewX != null };
+  });
+  const checkPreview = (what, g) => {
+    check(`${tag}: preview is shown (${what})`, g.shown, JSON.stringify(g));
+    if (!g.shown) return;
+    check(`${tag}: preview covers neither the fitted canvas, the pad nor the banner (${what})`, !g.coversCanvas && !g.coversPad && !g.coversBanner && g.inView && !g.dragged, JSON.stringify(g));
+    check(`${tag}: canvas centre and corners hit the drawing canvas (${what})`, g.hits.every((h) => h === 'canvas'), JSON.stringify(g.hits));
+    check(`${tag}: preview buttons are at least 44 px and show a label (${what})`, g.btns.length >= 1 && g.btns.every((b) => b.w >= 43.5 && b.h >= 43.5 && b.t.length > 0), JSON.stringify(g.btns));
+  };
+  const g8 = await previewGeo();
+  check(`${tag}: the preview shows the banner case (linked frame)`, g8.banner === true, JSON.stringify(g8));
+  checkPreview('layers closed', g8);
+  check(`${tag}: expanded preview has all four labelled buttons`, g8.btns.length === 4 && ['กรอบตัว', 'จุดเท้า', 'ย่อ'].every((t) => g8.btns.some((b) => b.t === t)) && g8.btns.some((b) => /^[123]×$/.test(b.t)), JSON.stringify(g8.btns));
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(350);
+  checkPreview('layers open', await previewGeo());
+  console.log(`  ${tag}: zoom with layers open = ${(await previewGeo()).zoom}`);
+  await page.locator('#anim-overlay .anim-preview [data-act="collapse"]').click();
+  await page.waitForTimeout(150);
+  const gc = await previewGeo();
+  check(`${tag}: collapsed chip is 44x44`, gc.collapsed && Math.round(gc.panel.r - gc.panel.l) === 44 && Math.round(gc.panel.b - gc.panel.t) === 44, JSON.stringify(gc));
+  checkPreview('collapsed chip, layers open', gc);
+  await page.locator('#btn-layers').click();
+  await page.waitForTimeout(350);
+  checkPreview('collapsed chip, layers closed', await previewGeo());
+  await page.locator('#anim-overlay .anim-preview [data-act="expand"]').click();
+  await page.waitForTimeout(150);
+  checkPreview('expanded again', await previewGeo());
+  console.log(`  ${tag}: R13 zoom = ${g8.zoom}`);
   const lbls = await page.evaluate(() => [...document.querySelectorAll('#framestrip .fs-btn')].filter((b) => b.offsetParent !== null).map((b) => {
     const l = b.querySelector('.fs-lbl');
     return { n: b.dataset.op || b.className, t: l ? l.textContent.trim() : '', h: l ? l.getBoundingClientRect().height : 0 };
@@ -889,6 +934,13 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   await page.waitForFunction(() => document.body.dataset.screen === 'home');
   await page.evaluate(() => window.__ps.newProject({ w: 32, h: 32, name: 'img2' }));
   const back = await page.evaluate(() => ({ s: getComputedStyle(document.getElementById('framestrip')).display, z: window.__ps.view.view.zoom }));
+  const imgHit = await page.evaluate(() => {
+    const c = document.getElementById('canvas').getBoundingClientRect();
+    const v = window.__ps.view.view, d = window.__ps.doc;
+    const l = c.left + v.panX, t = c.top + v.panY, r = l + d.w * v.zoom, b = t + d.h * v.zoom;
+    return [[(l + r) / 2, (t + b) / 2], [l + 3, t + 3], [r - 3, t + 3], [l + 3, b - 3], [r - 3, b - 3]].map(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.id || e.tagName) : 'none'; });
+  });
+  check(`${tag}: image doc canvas centre and corners hit the drawing canvas`, imgHit.every((h) => h === 'canvas'), JSON.stringify(imgHit));
   check(`${tag}: image doc after a character has no strip and the same zoom`, back.s === 'none' && back.z === imgZoom, JSON.stringify({ back, imgZoom }));
   await browser.close();
 }

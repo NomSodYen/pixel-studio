@@ -15,6 +15,7 @@ import { mountTopbar } from './ui/topbar.js';
 import { mountMenu, loadSettings, saveSettings } from './ui/menu.js';
 import { mountAnimStrip } from './ui/anim-strip.js';
 import { mountDirPad } from './ui/anim-pad.js';
+import { mountAnimPreview } from './ui/anim-preview.js';
 import { setDirMode } from './core/frame-ops.js';
 import { mountHome } from './ui/home.js';
 import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/autosave.js';
@@ -225,6 +226,11 @@ const dirPad = mountDirPad(document.getElementById('anim-overlay'), {
   gotoFrame: (key) => gotoFrame(key),
   runOp: runFrameOp,
 });
+const preview = mountAnimPreview(document.getElementById('anim-overlay'), {
+  getDoc: () => session.doc,
+  settings,
+  saveSettings: () => { saveSettings(settings); applySettings(); },
+});
 const strip = mountAnimStrip(document.getElementById('framestrip'), {
   getDoc: () => session.doc,
   gotoFrame: (key) => gotoFrame(key),
@@ -238,6 +244,7 @@ document.addEventListener('ps-action', (e) => {
     refreshOnion();
     strip.update();
     dirPad.update();
+    preview.update();
   }
 });
 // registered after the layers panel so the drawer has re-rendered before we measure it
@@ -512,5 +519,6 @@ if (new URLSearchParams(location.search).get('test') === '1') {
     view, settings, state, sound, store, autosave, onboarding, home, input,
     get tool() { return state.toolId; },
     setTool, setColor, openProject, goHome, newProject, doBackup, doRestore, gotoFrame, animLib,
+    preview: preview.state,
   };
 }
