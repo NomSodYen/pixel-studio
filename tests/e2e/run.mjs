@@ -1348,11 +1348,16 @@ async function charExport(b) {
   check('the menu has ส่งออกเข้าเกม for a character', (await page.locator('#menu-game').textContent()) === 'ส่งออกเข้าเกม');
   await page.locator('#menu-game').click();
   await page.locator('.game-export').waitFor();
-  check('the dialog shows the hint text', (await page.locator('.field-hint').textContent()) === 'ใช้ a–z 0–9 และ _ เช่น walker');
+  check('the dialog shows the hint text', (await page.locator('.field-hint:not(.id-empty)').textContent()) === 'ใช้ a–z 0–9 และ _ เช่น walker');
   check('the id is prefilled from the lower-cased name', (await page.locator('.game-id').inputValue()) === 'walker');
   await page.locator('.game-id').fill('Bad-Id');
   check('an invalid id shows the error and disables ส่งออก', await page.locator('.game-export .field-error').isVisible() && await page.locator('.mbtn.primary').isDisabled());
+  await page.locator('.game-id').fill('');
+  check('F7: an empty id shows the hint line (hint style, not the error) and keeps ส่งออก disabled',
+    (await page.locator('.game-export .id-empty').isVisible()) && (await page.locator('.game-export .id-empty').textContent()) === 'ใส่ชื่อในเกมก่อน แล้วปุ่มส่งออกจะกดได้'
+    && (await page.locator('.game-export .id-empty').getAttribute('class')).includes('field-hint') && !(await page.locator('.game-export .field-error').isVisible()) && await page.locator('.mbtn.primary').isDisabled());
   await page.locator('.game-id').fill('walker');
+  check('F7: a filled id hides the empty-id line', !(await page.locator('.game-export .id-empty').isVisible()));
   check('a valid id hides the error and enables ส่งออก', !(await page.locator('.game-export .field-error').isVisible()) && !(await page.locator('.mbtn.primary').isDisabled()));
   const dl = await download(page, () => page.locator('.mbtn.primary').click());
   check('the file is walker.png', dl.name === 'walker.png', dl.name);
@@ -1401,11 +1406,36 @@ async function charExport(b) {
   await row('Walker').locator('.game-pick').check();
   await row('Brute Two').locator('.game-pick').check();
   check('a checked row with an empty id keeps ส่งออก disabled', await page.locator('.mbtn.primary').isDisabled());
+  check('F7: a ticked row with an empty id shows the one hint line', (await page.locator('.game-list .id-empty:visible').count()) === 1 && (await page.locator('.game-list .id-empty').textContent()) === 'ตัวที่ติ๊กไว้ต้องมีชื่อในเกมทุกตัว');
   await row('Brute Two').locator('.game-id').fill('walker');
   check('a duplicate id is flagged and disables ส่งออก', await row('Brute Two').locator('.field-error').isVisible() && await page.locator('.mbtn.primary').isDisabled());
   await row('Brute Two').locator('.game-id').fill('brute');
   check('unique valid ids enable ส่งออก', !(await page.locator('.mbtn.primary').isDisabled()));
-  const dl2 = await download(page, () => page.locator('.mbtn.primary').click());
+  check('F7: the empty-id line is gone once every ticked id is filled', (await page.locator('.game-list .id-empty:visible').count()) === 0);
+  // F1: the batch must not rewrite records, and must run under the busy guard
+  const snap = () => page.evaluate(async () => {
+    const out = {};
+    for (const p of await window.__ps.store.listProjects()) {
+      const d = await window.__ps.store.loadProject(p.id);
+      out[p.name] = JSON.stringify(d.layers.map((L) => [L.id, L.name, L.visible, L.opacity])) + '/' + (await window.__ps.store.countCels(p.id));
+    }
+    return out;
+  });
+  const snapBefore = await snap();
+  await page.evaluate(() => {
+    const st = window.__ps.store;
+    window.__saves = 0; window.__loads = 0;
+    const save = st.saveProject, load = st.loadProject;
+    st.saveProject = (...a) => { window.__saves++; return save(...a); };
+    st.loadProject = async (...a) => { window.__loads++; await new Promise((r) => setTimeout(r, 500)); return load(...a); };
+  });
+  const dl2 = await download(page, async () => {
+    await page.locator('.mbtn.primary').click();
+    await page.waitForTimeout(150);
+    await page.locator('.card-open').first().click(); // the modal closed; Home is live but the batch holds the guard
+    await page.waitForTimeout(800);
+    check('F1: a card tap during the batch does not open the editor', (await page.evaluate(() => document.body.dataset.screen)) === 'home');
+  });
   check('the batch file is named pixel-studio-game-YYYYMMDD.png', /^pixel-studio-game-\d{8}\.png$/.test(dl2.name), dl2.name);
   const p2 = decodePng(fs.readFileSync(dl2.file));
   const m2 = JSON.parse(p2.text['pixel-studio']);
@@ -1413,12 +1443,34 @@ async function charExport(b) {
   const bi = m2.strips.findIndex((s) => s.id === 'brute');
   const wi = m2.strips.findIndex((s) => s.id === 'walker');
   check('each strip holds its own character', bi >= 0 && wi >= 0 && pngAt(p2, m2.strips[bi].x + 7, 7) === brute && pngAt(p2, m2.strips[wi].x + 7, 7) === '0,0,0,0' && pngAt(p2, m2.strips[wi].x + 35, 324) === c34);
+  check('F1: the batch never calls saveProject', (await page.evaluate(() => window.__saves)) === 0, String(await page.evaluate(() => window.__saves)));
+  check('F1: the batch leaves every record\'s layers and cels unchanged', JSON.stringify(await snap()) === JSON.stringify(snapBefore));
   check('the new id was saved on the project', (await page.evaluate(async () => {
     const list = await window.__ps.store.listProjects();
     const p = list.find((x) => x.name === 'Brute Two');
     const d = await window.__ps.store.loadProject(p.id);
     return `${p.gameId}/${d.gameId}`;
   })) === 'brute/brute');
+  // F1(b): no CompressionStream -> refuse before loading anything
+  await page.evaluate(() => { window.__loads = 0; window.__cs = window.CompressionStream; window.CompressionStream = undefined; });
+  await page.locator('#btn-game').click();
+  await page.locator('.game-list').waitFor();
+  await page.locator('.game-row').first().locator('.game-pick').check();
+  if ((await page.locator('.mbtn.primary').isDisabled())) await page.locator('.game-row').first().locator('.game-id').fill('zz_test');
+  await page.locator('.mbtn.primary').click();
+  await page.waitForTimeout(300);
+  check('F1: without compression nothing is loaded and the owner is told', (await page.evaluate(() => window.__loads)) === 0 && (await page.locator('.toast').allTextContents()).join('').includes('ต้องอัปเดต'));
+  await page.evaluate(() => { window.CompressionStream = window.__cs; });
+  // X1: duplicate shows a working message, and a second tap during the copy does nothing
+  check('X1 setup: two cards before duplicating', (await page.locator('.card').count()) === 2);
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll('.card')].find((c) => c.textContent.includes('Walker'));
+    for (let i = 0; i < 2; i++) { card.querySelector('.card-more').click(); document.querySelector('.card-pop .pop-item.dup').click(); }
+  });
+  check('X1: the working message shows at once', (await page.locator('.toast', { hasText: 'กำลังทำสำเนา…' }).count()) >= 1);
+  await page.waitForFunction(() => document.querySelectorAll('.card').length >= 3, null, { timeout: 15000 });
+  await page.waitForTimeout(2500);
+  check('X1: two quick duplicate taps make exactly one copy', (await page.locator('.card').count()) === 3, String(await page.locator('.card').count()));
   // an image doc keeps its release-1 file name and the Home button hides with no characters
   await page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'pic' }));
   await page.waitForFunction(() => document.body.dataset.screen === 'editor' && window.__ps.doc.name === 'pic');

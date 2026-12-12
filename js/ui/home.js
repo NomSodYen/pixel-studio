@@ -8,6 +8,7 @@ import { getLastBackupAt } from './files.js';
 import { SHEET } from '../core/sheet-spec.js';
 import { framesIn } from '../core/anim.js';
 import { validGameId, suggestGameId } from '../core/sheet-export.js';
+import { hasCompression } from '../core/png.js';
 
 // ---------- Thai dates ----------
 const MIN = 60000, HOUR = 3600000;
@@ -168,16 +169,19 @@ export function mountHome(root, api) {
   }
 
   async function duplicate(p) {
-    try {
-      const store = api.getStore();
-      const doc = await store.loadProject(p.id);
-      doc.id = crypto.randomUUID();
-      doc.name = p.name.slice(0, NAME_MAX - H.copySuffix.length) + H.copySuffix;
-      if (doc.kind === 'character') doc.gameId = ''; // a copy must not export over the original's strip in the game
-      await store.saveProject(doc, p.thumb);
-      await refresh();
-      toast(H.copied);
-    } catch { toast(H.saveFail, 'warn'); }
+    await api.runExclusive(async () => { // a second tap during the copy does nothing
+      toast(H.copying);
+      try {
+        const store = api.getStore();
+        const doc = await store.loadProject(p.id);
+        doc.id = crypto.randomUUID();
+        doc.name = p.name.slice(0, NAME_MAX - H.copySuffix.length) + H.copySuffix;
+        if (doc.kind === 'character') doc.gameId = ''; // a copy must not export over the original's strip in the game
+        await store.saveProject(doc, p.thumb);
+        await refresh();
+        toast(H.copied);
+      } catch { toast(H.saveFail, 'warn'); }
+    });
   }
 
   // Batch export: tick characters, give each a unique valid game id, one PNG for all of them.
@@ -200,13 +204,15 @@ export function mountHome(root, api) {
       return { p, check, idIn, msg, line };
     });
     const hint = el('p', { class: 'field-hint', text: G.idHint });
-    const body = el('div', { class: 'game-export game-list' }, el('p', { class: 'game-intro', text: G.homeBody }), hint, ...rows.map((r) => r.line));
+    const emptyHint = el('p', { class: 'field-hint id-empty', hidden: true, text: G.idEmptyBatch });
+    const body = el('div', { class: 'game-export game-list' }, el('p', { class: 'game-intro', text: G.homeBody }), hint, emptyHint, ...rows.map((r) => r.line));
     let goBtn = null;
     function update() {
       const picked = rows.filter((r) => r.check.checked);
       const seen = new Map();
       for (const r of picked) seen.set(r.idIn.value, (seen.get(r.idIn.value) || 0) + 1);
       let ok = picked.length > 0;
+      emptyHint.hidden = !picked.some((r) => r.idIn.value === '');
       for (const r of rows) {
         const on = r.check.checked;
         const v = r.idIn.value;
@@ -221,24 +227,27 @@ export function mountHome(root, api) {
     }
     async function go() {
       const picked = rows.filter((r) => r.check.checked);
-      toast(G.loading);
-      const store = api.getStore();
-      try {
-        const entries = [];
-        for (const r of picked) {
-          const doc = await store.loadProject(r.p.id); // one at a time: a character can hold hundreds of cels
-          const id = r.idIn.value;
-          if (doc.gameId !== id) {
-            doc.gameId = id; // on the loaded doc itself: the layers' accessors are bound to this object
-            await store.saveProject(doc, r.p.thumb);
+      if (!hasCompression()) { toast(G.noCompression, 'warn'); return; } // before loading hundreds of cels for nothing
+      await api.runExclusive(async () => { // the editor, a card or a new sheet cannot start mid-batch
+        toast(G.loading);
+        const store = api.getStore();
+        try {
+          const entries = [];
+          for (const r of picked) {
+            const doc = await store.loadProject(r.p.id); // one at a time: a character can hold hundreds of cels
+            const id = r.idIn.value;
+            if (doc.gameId !== id) {
+              doc.gameId = id; // on the loaded doc itself: the layers' accessors are bound to this object
+              await store.setGameId(r.p.id, id); // record-only: never write back a possibly stale copy of the layers
+            }
+            entries.push({ doc, id });
           }
-          entries.push({ doc, id });
+          await refresh();
+          await api.onExportGame(entries);
+        } catch {
+          toast(G.loadFail, 'warn');
         }
-        await refresh();
-        await api.onExportGame(entries);
-      } catch {
-        toast(G.loadFail, 'warn');
-      }
+      });
     }
     const modal = openModal({
       title: G.title,

@@ -49,6 +49,7 @@ function tx(db, mode, fn, stores = STORE) {
       value = fn(t.objectStore(STORE), t);
       if (value && typeof value.catch === 'function') value.catch(() => {}); // tx handlers report the failure
     } catch (e) {
+      if (t) { try { t.abort(); } catch { /* already finished */ } } // never let half-issued requests auto-commit
       reject(toStorageError(e));
       return;
     }
@@ -224,6 +225,23 @@ export async function openStore() {
           const p = s.put(rec);
           p.onsuccess = () => resolve();
           p.onerror = () => reject(toStorageError(p.error));
+        };
+        g.onerror = () => reject(toStorageError(g.error));
+      }));
+    },
+    // Record-only: set a character's game id without rewriting its layers or cels (Home batch export).
+    async setGameId(id, gameId) {
+      await run('readwrite', (s) => new Promise((resolve, reject) => {
+        const g = s.get(id);
+        g.onsuccess = () => {
+          const rec = g.result;
+          if (!rec) { reject(new StorageError('Project not found', 'other')); return; }
+          if (rec.kind === 'character' && rec.meta) {
+            rec.meta.gameId = gameId;
+            const p = s.put(rec);
+            p.onsuccess = () => resolve();
+            p.onerror = () => reject(toStorageError(p.error));
+          } else resolve();
         };
         g.onerror = () => reject(toStorageError(g.error));
       }));

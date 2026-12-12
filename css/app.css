@@ -349,8 +349,10 @@ body:not([data-screen="home"]) > #home { display: none; }
 /* shared bevel buttons (inverted + 1px drop while pressed; .pressed mirrors :active for pen/touch) */
 .cta, .mbtn, .preset, .obtn { background: var(--cloth); color: var(--chalk); font-size: 15px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .cta:active, .mbtn:active, .preset:active, .obtn:active, :is(.cta, .mbtn, .preset, .obtn, .card-more).pressed { transform: translateY(1px); box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
-:is(.tile, .tbtn, .plus, .lbtn, .seg, .pop-item, .row-btn, .row-toggle, .sbtn, .ap-btn, .ap-chip).pressed { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
-:is(.tile, .tbtn, .plus, .lbtn, .pop-item, .sbtn).pressed > * { transform: translateY(1px); }
+:is(.tile, .tbtn, .plus, .lbtn, .seg, .pop-item, .row-btn, .row-toggle, .sbtn, .ap-btn, .ap-chip, .fs-pose, .fs-btn, .fs-feet, .fs-thumb, .dp-btn, .ag-close, .cell).pressed { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
+:is(.tile, .tbtn, .plus, .lbtn, .pop-item, .sbtn, .fs-pose, .fs-btn, .fs-feet, .dp-btn, .ag-close).pressed > * { transform: translateY(1px); }
+/* lantern-coloured buttons invert to the lantern bevel while pressed */
+:is(.fs-pose, .fs-onion, .dp-btn)[aria-pressed="true"].pressed, .lb-btn:active, .lb-btn.pressed { box-shadow: inset 2px 2px 0 #b9831a, inset -2px -2px 0 #ffd98a; }
 .ibtn.pressed .icon { transform: translateY(1px); }
 .cta, .mbtn.primary, .preset[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
 .cta:active, .mbtn.primary:active, :is(.cta, .mbtn.primary).pressed { box-shadow: inset 2px 2px 0 #b9831a, inset -2px -2px 0 #ffd98a; }
@@ -424,7 +426,7 @@ body:not([data-screen="home"]) > #home { display: none; }
 .game-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 4px 10px; padding: 6px 0; }
 .game-row .field-error { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 1.4; }
 .game-check { display: flex; align-items: center; gap: 10px; min-height: 48px; min-width: 0; }
-.game-name { font-family: "Departure", monospace; font-size: 18px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-name { font-size: 15px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .game-pick { -webkit-appearance: none; appearance: none; flex: none; width: 44px; height: 44px; margin: 0; border: 0; border-radius: 0; background: var(--cloth-lo); box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 var(--cloth-hi); position: relative; }
 .game-pick:checked { background: var(--lantern); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
 .game-pick:checked::after { content: ""; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; background: var(--bunker); }

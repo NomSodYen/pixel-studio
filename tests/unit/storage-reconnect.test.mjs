@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // A tiny fake IndexedDB: one object store, callbacks fired asynchronously like the real thing.
 function makeFake({ failFirstTx = 'InvalidStateError' } = {}) {
   const records = new Map();
-  const log = { opens: 0, txs: 0 };
+  const log = { opens: 0, txs: 0, aborts: 0, throwOnDelete: false };
   const dbs = [];
   const later = (f) => setTimeout(f, 0);
   const request = (value) => {
@@ -26,8 +26,9 @@ function makeFake({ failFirstTx = 'InvalidStateError' } = {}) {
           put: (rec) => request(() => { records.set(rec.id, rec); }),
           get: (id) => request(() => records.get(id)),
           getAll: () => request(() => [...records.values()]),
-          delete: (id) => request(() => { records.delete(id); }),
+          delete: (id) => { if (log.throwOnDelete) throw new DOMException('bad key', 'DataError'); return request(() => { records.delete(id); }); },
         });
+        t.abort = () => { log.aborts++; };
         later(() => later(() => { if (t.oncomplete) t.oncomplete(); }));
         return t;
       },
@@ -111,5 +112,17 @@ test('after db.onclose the next call opens a fresh connection first', async () =
     await store.listProjects();
     assert.equal(fake.log.opens, 2);
     assert.equal(fake.log.txs >= 1, true);
+  });
+});
+
+test('tx aborts the transaction when fn throws synchronously after issuing a request', async () => {
+  await withFake({ failFirstTx: null }, async (fake) => {
+    const { openStore } = await import('../../js/core/storage.js');
+    const { createCharacter } = await import('../../js/core/anim.js');
+    const store = await openStore();
+    const doc = createCharacter({ name: 'x' });
+    fake.log.throwOnDelete = true; // the fresh save puts the record, then deletes the cel range: that throws
+    await assert.rejects(store.saveProject(doc, ''), (e) => e.kind !== undefined);
+    assert.equal(fake.log.aborts >= 1, true, 'the half-issued transaction was aborted');
   });
 });

@@ -316,6 +316,7 @@ const home = mountHome(homeEl, {
   onBackup: () => doBackup(),
   onRestore: () => doRestore(),
   onExportGame: (entries) => runGameExport(entries),
+  runExclusive: (fn) => runExclusive(fn),
 });
 
 // ---------- export PNG, backup, restore ----------
@@ -372,11 +373,13 @@ function gameExportDialog() {
   });
   const hint = el('p', { class: 'field-hint', text: G.idHint });
   const err = el('p', { class: 'field-error', role: 'alert', hidden: true, text: G.idInvalid });
-  const body = el('div', { class: 'game-export' }, el('label', { class: 'name-row' }, el('span', { text: G.idLabel }), input), hint, err);
+  const empty = el('p', { class: 'field-hint id-empty', hidden: true, text: G.idEmpty });
+  const body = el('div', { class: 'game-export' }, el('label', { class: 'name-row' }, el('span', { text: G.idLabel }), input), hint, empty, err);
   let okBtn = null;
   const update = () => {
     const ok = validGameId(input.value);
     err.hidden = ok || input.value === '';
+    empty.hidden = input.value !== '';
     input.setAttribute('aria-invalid', String(!ok && input.value !== ''));
     if (okBtn) okBtn.disabled = !ok;
   };
@@ -493,6 +496,12 @@ async function leaveEditor() {
 }
 
 let busy = false;
+// Run fn under the same guard as openProject / newProject / goHome: nothing else can start meanwhile.
+async function runExclusive(fn) {
+  if (busy) return undefined;
+  busy = true;
+  try { return await fn(); } finally { busy = false; }
+}
 async function openDoc(doc, { fresh = false } = {}) {
   if (!(await leaveEditor())) return;
   session.history = makeHistory(); // fresh History per project, guard installed in makeHistory

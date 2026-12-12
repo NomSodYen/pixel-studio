@@ -1150,6 +1150,28 @@ async function stripStable(label, launcher, contextOpts, tag) {
 
 // Whole-sheet grid (Task 9) on the owner's iPad 8: cells >= 44 px, every cell reachable, the X button and corner
 // cells hittable, the sheet sits over the lower half and above the strip, and a picture for the owner to look at.
+// F3: .pressed (the iPad has no reliable :active) must invert the bevel on the new controls; buttons with
+// children also drop the child 1px. Missing selectors fail the check so a rename cannot hide a gap.
+async function pressLook(page, tag, what, list) {
+  const res = await page.evaluate((list) => {
+    const out = {};
+    for (const [name, sel, kids] of list) {
+      const e = [...document.querySelectorAll(sel)].find((x) => x.offsetParent !== null && !x.disabled);
+      if (!e) { out[name] = { missing: true }; continue; }
+      const before = getComputedStyle(e).boxShadow;
+      const c = kids ? e.firstElementChild : null;
+      const cBefore = c ? getComputedStyle(c).transform : null;
+      e.classList.add('pressed');
+      const after = getComputedStyle(e).boxShadow;
+      const cAfter = c ? getComputedStyle(c).transform : null;
+      e.classList.remove('pressed');
+      out[name] = { changed: after !== before, childMoved: kids ? (!!c && cAfter !== cBefore) : true };
+    }
+    return out;
+  }, list);
+  check(`${tag}: .pressed inverts the bevel (and drops the child) on ${what}`, Object.values(res).every((v) => !v.missing && v.changed && v.childMoved), JSON.stringify(res));
+}
+
 async function gridShots(label, launcher, contextOpts, file, tag) {
   console.log(`== grid ${label}`);
   const browser = await launcher.launch({ headless: true });
@@ -1172,9 +1194,22 @@ async function gridShots(label, launcher, contextOpts, file, tag) {
   await page.evaluate(() => { window.__ps.doc.sheet.drafts.push('hurt/down/1', 'hurt/right/0'); window.__ps.gotoFrame('idle/down/0'); });
   await page.waitForTimeout(300);
   const stripBefore = await page.evaluate(() => { const q = document.getElementById('framestrip').getBoundingClientRect(); return { top: q.top, h: q.height }; });
+  await pressLook(page, tag, 'the strip and the pad', [
+    ['pose', '#framestrip .fs-pose[aria-pressed="false"]', true], ['poseOn', '#framestrip .fs-pose[aria-pressed="true"]', true],
+    ['btn', '#framestrip .fs-btn', true], ['feet', '#framestrip .fs-feet', false], ['thumb', '#framestrip .fs-thumb', false],
+    ['pad', '#anim-overlay .dp-btn[aria-pressed="false"]', true], ['padOn', '#anim-overlay .dp-btn[aria-pressed="true"]', true],
+  ]);
+  await page.evaluate(() => window.__ps.gotoFrame('walk/down_left/0'));
+  await page.waitForTimeout(250);
+  await pressLook(page, tag, 'the linked-banner button', [['lb', '#anim-overlay .lb-btn', false]]);
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  await page.waitForTimeout(150);
   await page.locator('#framestrip .grid-btn').click();
   await page.waitForTimeout(400);
   const G = '#animgrid';
+  await pressLook(page, tag, 'the grid cells and ✕', [
+    ['cellDrawn', `${G} .cell.is-drawn`, false], ['cellEmpty', `${G} .cell.is-empty`, false], ['close', `${G} .ag-close`, true],
+  ]);
   const geo = await page.evaluate((G) => {
     const g = document.querySelector(G), q = g.getBoundingClientRect(), sc = g.querySelector('.ag-scroll');
     const cells = [...g.querySelectorAll('.cell')];
