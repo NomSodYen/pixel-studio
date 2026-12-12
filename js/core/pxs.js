@@ -115,6 +115,15 @@ function characterToObject(doc) {
   return o;
 }
 
+// One cel record is valid when its layer is in the doc, its frame key belongs to the template and its
+// data is a full Uint32Array. `ck` is 'layerId|frameKey': a frame key never contains '|' but a layer id
+// may, so the split is at the LAST bar. `layerIds` is anything with .has(). Shared with storage.js.
+export function isValidCel(template, layerIds, ck, data) {
+  const bar = ck.lastIndexOf('|');
+  return bar > 0 && layerIds.has(ck.slice(0, bar)) && isFrameKey(template, ck.slice(bar + 1))
+    && data instanceof Uint32Array && data.length === CEL_PIXELS;
+}
+
 // cels: Map<'layerId|frameKey', Uint32Array(1024)>. Runs every validity check.
 export function characterFromMeta(meta, cels) {
   if (!meta || typeof meta !== 'object' || meta.format !== 'pxs') throw new PxsError(E.notPxs);
@@ -146,12 +155,10 @@ export function characterFromMeta(meta, cels) {
   const byId = new Map(doc.layers.map((L) => [L.id, L]));
   const usedDirs = new Set();
   for (const [ck, data] of cels) {
-    const bar = ck.indexOf('|');
+    if (!isValidCel(sh.template, byId, ck, data)) throw new PxsError(E.badData);
+    const bar = ck.lastIndexOf('|');
     const layer = byId.get(ck.slice(0, bar));
     const key = ck.slice(bar + 1);
-    if (bar < 0 || !layer || !isFrameKey(sh.template, key) || !(data instanceof Uint32Array) || data.length !== CEL_PIXELS) {
-      throw new PxsError(E.badData);
-    }
     if (isEmptyData(data)) continue;
     layer.cels.set(key, new PixelImage(SHEET.frame, SHEET.frame, data.slice()));
     usedDirs.add(parseFrameKey(key).dir);

@@ -125,3 +125,16 @@ test('manifest has the required fields and its icons exist', () => {
   assert.ok(mf.icons.some((i) => i.purpose === 'maskable'));
   for (const i of mf.icons) assert.ok(fs.existsSync(path.join(ROOT, i.src)), i.src);
 });
+
+test('planRestore gives a new id to any id containing a bar, and clears the game id of copies', () => {
+  let n = 0;
+  const ch = (id, gameId) => ({ id, name: 'c', kind: 'character', gameId });
+  const out = planRestore([ch('X|Y', 'hero'), ch('a', 'k'), ch('b', 'keep')], ['a'], { newId: () => 'new' + ++n, suffix: ' (กู้คืน)' });
+  assert.equal(out[0].copy, true);
+  assert.equal(out[0].doc.id, 'new1');
+  assert.equal(out[0].doc.gameId, '');
+  assert.equal(out[1].doc.id, 'new2');
+  assert.equal(out[1].doc.gameId, '');
+  assert.equal(out[2].copy, false);
+  assert.equal(out[2].doc.gameId, 'keep');
+});

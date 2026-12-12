@@ -6,6 +6,7 @@ import { openModal, toast } from './feedback.js';
 import { backupDue } from '../core/files.js';
 import { getLastBackupAt } from './files.js';
 import { SHEET } from '../core/sheet-spec.js';
+import { framesIn } from '../core/anim.js';
 import { validGameId, suggestGameId } from '../core/sheet-export.js';
 
 // ---------- Thai dates ----------
@@ -31,6 +32,7 @@ export function relativeThai(ts, now = Date.now()) {
 }
 
 const NAME_MAX = 32;
+const perDir = (t) => SHEET.anims.reduce((n, a) => n + framesIn(t, a), 0); // frames in one direction
 const PRESETS = [16, 32, 64, 128];
 const SIZE_OK = (s) => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 256;
 
@@ -171,6 +173,7 @@ export function mountHome(root, api) {
       const doc = await store.loadProject(p.id);
       doc.id = crypto.randomUUID();
       doc.name = p.name.slice(0, NAME_MAX - H.copySuffix.length) + H.copySuffix;
+      if (doc.kind === 'character') doc.gameId = ''; // a copy must not export over the original's strip in the game
       await store.saveProject(doc, p.thumb);
       await refresh();
       toast(H.copied);
@@ -299,8 +302,8 @@ export function mountHome(root, api) {
     };
     const charFields = el('div', { class: 'char-fields', hidden: true },
       choiceRow(N.template, 'template', [
-        ['human', N.human, N.framesPerDir(SHEET.templates.human.idle.frames + SHEET.templates.human.walk.frames + SHEET.templates.human.attack.frames + SHEET.templates.human.hurt.frames + SHEET.templates.human.death.frames)],
-        ['animal', N.animal, N.framesPerDir(SHEET.templates.animal.idle.frames + SHEET.templates.animal.walk.frames + SHEET.templates.animal.attack.frames + SHEET.templates.animal.hurt.frames + SHEET.templates.animal.death.frames)],
+        ['human', N.human, N.framesPerDir(perDir('human'))],
+        ['animal', N.animal, N.framesPerDir(perDir('animal'))],
       ], () => template, (v) => { template = v; }),
       choiceRow(N.dirs, 'dirmode', [['mirror', N.dirMirror], ['all8', N.dirAll8]], () => dirMode, (v) => { dirMode = v; }));
     const imageFields = el('div', { class: 'image-fields' },

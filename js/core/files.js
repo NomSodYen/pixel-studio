@@ -59,7 +59,8 @@ const NAME_MAX = 32;
 export function planRestore(docs, existingIds, { newId, suffix }) {
   const taken = new Set(existingIds);
   return docs.map((doc) => {
-    if (!taken.has(doc.id)) {
+    // an id with a bar would collide with another project's cel range ('X|Y' sits inside 'X|'), so it is re-issued
+    if (!taken.has(doc.id) && !doc.id.includes('|')) {
       taken.add(doc.id);
       return { doc, copy: false };
     }
@@ -70,6 +71,7 @@ export function planRestore(docs, existingIds, { newId, suffix }) {
     if (doc.kind === 'character') {
       doc.id = id;
       doc.name = name;
+      doc.gameId = ''; // a copy must not export over the original's strip in the game
       return { doc, copy: true };
     }
     return { doc: { ...doc, id, name }, copy: true };

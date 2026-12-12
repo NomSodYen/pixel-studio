@@ -1259,6 +1259,20 @@ async function homeSheetShots(label, launcher, contextOpts, tag, file) {
   g = await geo();
   check(`${tag}: character sheet (human, mirror) fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.n >= 8, JSON.stringify(g));
   await shot(page, `${file}-character.png`);
+  // press feedback: .pressed mirrors :active with the inverted bevel (iPad has no reliable :active)
+  const press = await page.evaluate(() => {
+    const out = {};
+    for (const [name, sel] of [['kind', '.kind-card[aria-pressed="false"]'], ['choice', '.choice[aria-pressed="false"]'], ['kindOn', '.kind-card[aria-pressed="true"]'], ['choiceOn', '.choice[aria-pressed="true"]']]) {
+      const e = document.querySelector(sel);
+      const before = getComputedStyle(e).boxShadow;
+      e.classList.add('pressed');
+      const cs = getComputedStyle(e);
+      out[name] = { changed: cs.boxShadow !== before, moved: cs.transform !== 'none' };
+      e.classList.remove('pressed');
+    }
+    return out;
+  });
+  check(`${tag}: .pressed inverts the bevel and drops 1px on kind cards and choices`, Object.values(press).every((v) => v.changed && v.moved), JSON.stringify(press));
   await page.locator('[data-template="animal"]').click();
   await page.locator('[data-dirmode="all8"]').click();
   await page.locator('.new-sheet input[type="text"]').fill('ซอมบี้สัตว์ที่ชื่อยาวมากๆ');
@@ -1284,6 +1298,17 @@ async function homeSheetShots(label, launcher, contextOpts, tag, file) {
     const overlap = !(r.right <= mr.left || r.left >= mr.right || r.bottom <= mr.top || r.top >= mr.bottom);
     return { text: b.textContent, fs: parseFloat(getComputedStyle(b).fontSize), overlap, inside: r.left >= cr.left && r.right <= cr.right && r.top >= cr.top && r.bottom <= cr.bottom, onlyOne: document.querySelectorAll('.card-badge').length, w: Math.round(r.width), h: Math.round(r.height) };
   });
+  const tint = await page.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--rune').trim();
+    document.body.append(probe);
+    const rune = getComputedStyle(probe).color;
+    probe.remove();
+    const b = document.querySelector('.card-badge'), cs = getComputedStyle(b);
+    const thumb = b.closest('.card').querySelector('.thumb-frame').getBoundingClientRect(), r = b.getBoundingClientRect();
+    return { rune, bg: cs.backgroundColor, fg: cs.color, family: cs.fontFamily, fs: cs.fontSize, overThumb: r.top < thumb.bottom && r.bottom > thumb.top };
+  });
+  check(`${tag}: the badge is neutral (not the rune colour), Departure 11px, off the thumbnail`, tint.bg !== tint.rune && tint.fg !== tint.rune && /Departure/.test(tint.family) && tint.fs === '11px' && !tint.overThumb, JSON.stringify(tint));
   check(`${tag}: one badge on the character card, readable, inside the card, off the menu button`, badge.text === 'ตัวละคร' && badge.onlyOne === 1 && badge.fs >= 11 && !badge.overlap && badge.inside, JSON.stringify(badge));
   await shot(page, `${file}-cards.png`);
   check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));

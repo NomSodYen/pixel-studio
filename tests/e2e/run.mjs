@@ -1121,7 +1121,7 @@ const allCels = (page) => page.evaluate(() => {
   window.__ps.doc.layers.forEach((L, li) => {
     for (const [k, img] of L.cels) {
       const px = [];
-      for (let i = 0; i < img.data.length; i++) if (img.data[i] !== 0) px.push(i);
+      for (let i = 0; i < img.data.length; i++) if (img.data[i] !== 0) px.push(`${i}:${img.data[i]}`);
       if (px.length) out[`${li}:${k}`] = px.join(',');
     }
   });
@@ -1156,11 +1156,13 @@ async function charHome(b) {
   await page.locator('.kind-card[data-kind="character"]').click();
   check('the character fields show and the size fields hide', await page.locator('.char-fields').isVisible() && !(await page.locator('.preset-row').isVisible()));
   check('the default name is ตัวละคร 1', (await page.locator('.new-sheet input[type="text"]').inputValue()) === 'ตัวละคร 1');
-  check('คน and ตัวละคร default to the first choices', (await page.locator('[data-template][aria-pressed="true"]').getAttribute('data-template')) === 'human' && (await page.locator('[data-dirmode][aria-pressed="true"]').getAttribute('data-dirmode')) === 'mirror');
+  check('คน and กลับด้านให้ are the default choices', (await page.locator('[data-template][aria-pressed="true"]').getAttribute('data-template')) === 'human' && (await page.locator('[data-dirmode][aria-pressed="true"]').getAttribute('data-dirmode')) === 'mirror');
   await page.locator('.new-sheet input[type="text"]').fill('ซอมบี้ทดสอบ');
+  await page.locator('[data-template="animal"]').click();
+  await page.locator('[data-dirmode="all8"]').click();
   await page.locator('.mbtn.primary').click();
   await page.waitForFunction(() => document.body.dataset.screen === 'editor');
-  check('the editor shows the strip for the new character', await page.locator('#framestrip').isVisible() && (await page.evaluate(() => `${window.__ps.doc.kind}/${window.__ps.doc.name}/${window.__ps.doc.sheet.template}/${window.__ps.doc.sheet.dirMode}`)) === 'character/ซอมบี้ทดสอบ/human/mirror');
+  check('the editor shows the strip for the new character', await page.locator('#framestrip').isVisible() && (await page.evaluate(() => `${window.__ps.doc.kind}/${window.__ps.doc.name}/${window.__ps.doc.sheet.template}/${window.__ps.doc.sheet.dirMode}`)) === 'character/ซอมบี้ทดสอบ/animal/all8');
   const id0 = await page.evaluate(() => window.__ps.doc.id);
   await settle(page);
   await toHome(page);
@@ -1174,6 +1176,7 @@ async function charHome(b) {
   await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
   const orig = await allCels(page);
   check('two frames are drawn', Object.keys(orig).length === 2);
+  await page.evaluate(() => { window.__ps.doc.gameId = 'hero_x'; window.__ps.autosave.schedule(); });
   await settle(page);
   await toHome(page);
   check('after drawing on idle/down/0 the thumbnail is not empty', await thumbHasPixels(page, 'ซอมบี้ทดสอบ'));
@@ -1185,6 +1188,7 @@ async function charHome(b) {
   await openCard(page, copyName);
   const copyId = await page.evaluate(() => window.__ps.doc.id);
   check('the copy has a new id and identical frames', copyId !== id0 && sameCels(await allCels(page), orig));
+  check('a duplicate clears the game id (it must not overwrite the original in the game)', (await page.evaluate(() => window.__ps.doc.gameId)) === '');
   await toHome(page);
   // rename keeps the frames
   await cardMenu(page, copyName, 'rename');
@@ -1213,6 +1217,17 @@ async function charHome(b) {
   const dl = await download(page, () => page.locator('#btn-backup').click());
   const parsed = parseBackup(dl.text);
   check('the backup holds the image and the character', parsed.projects.length === 2 && parsed.projects.some((p) => p.doc.kind === 'character'));
+  // restoring into the same store imports copies: new ids, and the game id is cleared
+  const [chooser0] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.locator('#btn-restore').click()]);
+  await chooser0.setFiles(dl.file);
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 4);
+  const copies = await page.evaluate(async (id0) => {
+    const list = await window.__ps.store.listProjects();
+    const c = list.find((p) => p.kind === 'character' && p.id !== id0 && p.name.startsWith('ซอมบี้ทดสอบ') && p.name !== 'ซอมบี้ทดสอบ');
+    const orig = await window.__ps.store.loadProject(id0);
+    return { copyGame: c ? (await window.__ps.store.loadProject(c.id)).gameId : null, origGame: orig.gameId };
+  }, id0);
+  check('restore-as-copy clears the game id and the original keeps its own', copies.copyGame === '' && copies.origGame === 'hero_x', JSON.stringify(copies));
   await browser.close();
   const fresh = await open(b);
   const [chooser] = await Promise.all([fresh.page.waitForEvent('filechooser', { timeout: 8000 }), fresh.page.locator('#btn-restore').click()]);
@@ -1221,6 +1236,7 @@ async function charHome(b) {
   check('both cards are back, the character with its badge', (await fresh.page.locator('.card-badge').count()) === 1 && (await cardByName(fresh.page, 'ซอมบี้ทดสอบ').locator('.card-badge').count()) === 1);
   await openCard(fresh.page, 'ซอมบี้ทดสอบ');
   check('the restored character has every frame', sameCels(await allCels(fresh.page), orig));
+  check('the restored character keeps its template, direction mode and game id (normal restore)', (await fresh.page.evaluate(() => `${window.__ps.doc.sheet.template}/${window.__ps.doc.sheet.dirMode}/${window.__ps.doc.gameId}`)) === 'animal/all8/hero_x');
   await toHome(fresh.page);
   await openCard(fresh.page, 'รูปคู่');
   check('the restored image has its pixels', same(await painted(fresh.page), imgBefore));
@@ -1229,17 +1245,17 @@ async function charHome(b) {
 }
 
 // R17: a stray cel record never makes a character unopenable, and delete always clears the cel range.
-const rawPutCel = (page, k) => page.evaluate((k) => new Promise((resolve, reject) => {
+const rawPutCel = (page, k, shape) => page.evaluate(([k, shape]) => new Promise((resolve, reject) => {
   const r = indexedDB.open('pixel-studio');
   r.onsuccess = () => {
     const db = r.result;
     const t = db.transaction('cels', 'readwrite');
-    t.objectStore('cels').put({ k, data: new Uint32Array(1024).fill(0xff0000ff) });
+    t.objectStore('cels').put({ k, data: shape === 'plain' ? new Array(1024).fill(1) : new Uint32Array(shape || 1024).fill(0xff0000ff) });
     t.oncomplete = () => { db.close(); resolve(); };
     t.onerror = () => reject(t.error);
   };
   r.onerror = () => reject(r.error);
-}), k);
+}), [k, shape]);
 
 async function charStray(b) {
   console.log(`-- charStray stray cel records, delete clears the cel range (${b.tag})`);
@@ -1254,8 +1270,10 @@ async function charStray(b) {
   await rawPutCel(page, `${id}|no-such-layer|idle/down/0`); // layer id not in the doc
   await rawPutCel(page, `${id}|${layerId}|walk/right/99`); // frame key not valid for the template
   await rawPutCel(page, `${id}|${layerId}|bogus`); // not a frame key at all
-  await rawPutCel(page, `${id}|a|b|idle/down/1`); // a restored layer id that contains '|'
-  check('four stray records are in the store next to the real one', (await page.evaluate((i) => window.__ps.store.countCels(i), id)) === 5);
+  await rawPutCel(page, `${id}|a|b|idle/down/1`); // a layer id that is not in this doc
+  await rawPutCel(page, `${id}|${layerId}|idle/down/2`, 5); // right key, wrong length
+  await rawPutCel(page, `${id}|${layerId}|idle/down/3`, 'plain'); // right key, not a Uint32Array
+  check('six stray records are in the store next to the real one', (await page.evaluate((i) => window.__ps.store.countCels(i), id)) === 7);
   await page.reload();
   await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
   await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
@@ -1265,7 +1283,7 @@ async function charStray(b) {
   const dl = await download(page, () => page.locator('#btn-backup').click());
   const doc = parseBackup(dl.text).projects[0].doc;
   const cel = doc.layers[0].cels.get('idle/down/0');
-  check('a backup of it still contains the valid frame', !!cel && cel.data.some((v) => v !== 0) && doc.layers[0].cels.size === 1, String(doc.layers[0].cels.size));
+  check('a backup of it still contains the valid frame, equal to what was drawn', !!cel && doc.layers[0].cels.size === 1 && sameCels({ '0:idle/down/0': [...cel.data].flatMap((v, i) => (v !== 0 ? [`${i}:${v}`] : [])).join(',') }, orig), String(doc.layers[0].cels.size));
   // delete always clears the range: record is a character, record is an image, record is gone
   await cardMenu(page, 'stray', 'del');
   await page.locator('.mbtn.danger').click();
@@ -1423,10 +1441,40 @@ async function charExport(b) {
   }
 }
 
+// A layer id that contains '|' (restored from a file) is a valid layer: its frames survive save -> reload -> save -> reload.
+async function charPipeId(b) {
+  console.log(`-- charPipeId layer id with a bar keeps its frames across two saves (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'pipe' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  await page.evaluate(() => { window.__ps.doc.layers[0].id = 'a|b'; });
+  await pen(page, [[4, 6], [12, 6]]);
+  const first = await allCels(page);
+  await settle(page);
+  await toHome(page);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  await openCard(page, 'pipe');
+  check('the frame of a layer whose id contains a bar loads', (await page.evaluate(() => window.__ps.doc.layers[0].id)) === 'a|b' && sameCels(await allCels(page), first));
+  await page.evaluate(() => window.__ps.gotoFrame('walk/right/2'));
+  await pen(page, [[4, 10], [12, 10]]);
+  const both = await allCels(page);
+  await settle(page);
+  await toHome(page);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  await openCard(page, 'pipe');
+  check('after a second save and reload both frames are still there', Object.keys(both).length === 2 && sameCels(await allCels(page), both));
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid, charHome, charStray, charExport]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid, charHome, charStray, charPipeId, charExport]) {
       if (process.env.E2E_ONLY && s.name !== process.env.E2E_ONLY) continue; // e.g. E2E_ONLY=charExport node tests/e2e/run.mjs
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
