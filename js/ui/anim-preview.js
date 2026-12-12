@@ -90,28 +90,34 @@ export function mountAnimPreview(root, api) {
   }
 
   let drag = null;
-  head.addEventListener('pointerdown', (e) => {
+  const startDrag = (e) => {
     if (e.button > 0) return;
     const o = root.getBoundingClientRect(), p = panel.getBoundingClientRect();
-    drag = { id: e.pointerId, dx: e.clientX - p.left, dy: e.clientY - p.top, ox: o.left, oy: o.top, moved: false };
-    try { head.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    drag = { id: e.pointerId, dx: e.clientX - p.left, dy: e.clientY - p.top, ox: o.left, oy: o.top, moved: false, sx: e.clientX, sy: e.clientY };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
     e.preventDefault();
-  });
-  head.addEventListener('pointermove', (e) => {
+  };
+  const moveDrag = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return; // a tap stays a tap
     drag.moved = true;
     settings.previewX = Math.round(Math.max(0, Math.min(e.clientX - drag.dx - drag.ox, root.clientWidth - panel.offsetWidth)));
     settings.previewY = Math.round(Math.max(0, Math.min(e.clientY - drag.dy - drag.oy, root.clientHeight - panel.offsetHeight)));
     place();
-  });
+  };
   const endDrag = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const moved = drag.moved;
     drag = null;
     if (moved) api.saveSettings();
   };
-  head.addEventListener('pointerup', endDrag);
-  head.addEventListener('pointercancel', endDrag);
+  // the header and the 96x96 picture both drag the panel (the header alone is shorter than 44 px)
+  for (const h of [head, stage]) {
+    h.addEventListener('pointerdown', startDrag);
+    h.addEventListener('pointermove', moveDrag);
+    h.addEventListener('pointerup', endDrag);
+    h.addEventListener('pointercancel', endDrag);
+  }
   window.addEventListener('resize', place);
 
   function frameAt(key) {

@@ -835,21 +835,17 @@ async function charPreview(b) {
   // a drawn pixel shows in the preview canvas at the matching spot (read while frame 0 is the one on show)
   await pen(page, [[10, 12], [12, 12]]);
   await page.waitForTimeout(100);
-  await page.waitForFunction(() => {
-    const p = window.__ps.preview;
-    if (p.index !== 0) return false;
-    const c = document.querySelector('#anim-overlay .anim-preview canvas.ap-img');
-    const d = c.getContext('2d').getImageData(0, 0, 32, 32).data;
-    return d[(12 * 32 + 11) * 4 + 3] !== 0;
-  }, null, { timeout: 4000, polling: 20 });
-  const px = await page.evaluate(() => {
+  // index check and colour read happen in ONE evaluate, so frame 0's slot cannot end in between
+  const readPx = () => page.evaluate(() => {
     const c = document.querySelector('#anim-overlay .anim-preview canvas.ap-img');
     const d = c.getContext('2d').getImageData(0, 0, 32, 32).data;
     const at = (x, y) => Array.from(d.slice((y * 32 + x) * 4, (y * 32 + x) * 4 + 4));
     const ref = window.__ps.animLib.frameImage(window.__ps.doc, 'idle/down/0').data;
     const r = ref[12 * 32 + 11];
-    return { got: at(11, 12), want: [r & 255, (r >> 8) & 255, (r >>> 16) & 255, r >>> 24], blank: at(20, 20), index: window.__ps.preview.index };
+    return { index: window.__ps.preview.index, got: at(11, 12), want: [r & 255, (r >> 8) & 255, (r >>> 16) & 255, r >>> 24], blank: at(20, 20) };
   });
+  let px = await readPx();
+  for (let i = 0; i < 100 && px.index !== 0; i++) { await page.waitForTimeout(20); px = await readPx(); }
   check('the drawn pixel colour appears in the preview at the same spot', px.got.join() === px.want.join() && px.got[3] === 255 && px.blank[3] === 0, JSON.stringify(px));
 
   // a non-looping pose plays through, holds, restarts
@@ -892,6 +888,23 @@ async function charPreview(b) {
   await page.waitForFunction(() => document.body.dataset.screen === 'editor');
   const r2 = await rect();
   check('the position survives a reload', Math.abs(r2.x - r1.x) <= 1 && Math.abs(r2.y - r1.y) <= 1, JSON.stringify([r1, r2]));
+
+  // the 96x96 picture is a drag handle too (the 28 px header alone is below the touch-target size)
+  const sb = await page.locator(`${P} .ap-stage`).boundingBox();
+  check('the picture is at least 44 px tall (a big enough drag target)', sb.width >= 44 && sb.height >= 44, JSON.stringify(sb));
+  const sx = sb.x + sb.width / 2, sy = sb.y + sb.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.up();
+  const r3 = await rect();
+  check('a tap on the picture moves nothing', r3.x === r2.x && r3.y === r2.y, JSON.stringify([r2, r3]));
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx - 20, sy + 10, { steps: 3 });
+  await page.mouse.move(sx - 40, sy + 20, { steps: 3 });
+  await page.mouse.up();
+  const r4 = await rect();
+  check('dragging the picture moves the panel', Math.abs(r4.x - (r2.x - 40)) <= 1 && Math.abs(r4.y - (r2.y + 20)) <= 1, JSON.stringify([r2, r4]));
 
   // collapse and expand
   await page.locator(`${P} [data-act="collapse"]`).click();
