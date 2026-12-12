@@ -131,11 +131,11 @@ const input = attachInput({
 
 // Space the overlay panels need around the canvas, reserved for every character frame (linked or not), whatever the
 // panels' state: fitView already keeps a 24 px margin around the canvas, so each band handed to the view is 24 px smaller
-// than the panel it protects. Portrait: a top band (pad 8+152, preview row 8+136+4 shadow). Landscape: a banner-high top
-// band, a left column for the preview (8+148+4 shadow) and a right column for the pad (8+152+8).
+// than the panel it protects. Portrait: a top band (pad 8+152, preview row 8+136+4 shadow). Landscape: a left column for
+// the preview (8+148+4 shadow) and a right column for the pad with the linked banner under it (8+152+8).
 const FIT_MARGIN = 24;
 const ANIM_TOP_PORTRAIT = 160 - FIT_MARGIN;
-const ANIM_TOP_LANDSCAPE = 60 - FIT_MARGIN; // 8 + banner (52)
+const ANIM_TOP_LANDSCAPE = 0; // the landscape banner lives in the pad column, so no top band
 const ANIM_LEFT_LANDSCAPE = 168 - FIT_MARGIN;
 const ANIM_RIGHT_LANDSCAPE = 168 - FIT_MARGIN;
 const drawerEl = document.getElementById('drawer');

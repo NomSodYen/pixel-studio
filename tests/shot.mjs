@@ -1003,7 +1003,8 @@ async function overlaySafe(label, launcher, contextOpts, tag) {
     const drawerOpen = dr.classList.contains('open');
     const dl = dr.getBoundingClientRect();
     const landscapeDrawer = drawerOpen && innerWidth > innerHeight;
-    return { canvasHits, pairHits, badTop, canvasTop, cv, zoom: v.zoom, bannerShown: vis(banner), padInsideDrawer: landscapeDrawer ? rect(pad).r <= dl.left + 0.5 : true, overflow: vis(banner) ? banner.scrollWidth > banner.clientWidth + 1 : false, rect: JSON.stringify(panels) };
+    const ovr = rect(document.getElementById('anim-overlay'));
+    return { padRaw: rect(pad), bannerRaw: vis(banner) ? rect(banner) : null, ovr, landscape: innerWidth > innerHeight, canvasHits, pairHits, badTop, canvasTop, cv, zoom: v.zoom, bannerShown: vis(banner), padInsideDrawer: landscapeDrawer ? rect(pad).r <= dl.left + 0.5 : true, overflow: vis(banner) ? banner.scrollWidth > banner.clientWidth + 1 : false, rect: JSON.stringify(panels) };
   });
   let first = true;
   for (const open of [false, true]) {
@@ -1034,6 +1035,11 @@ async function overlaySafe(label, launcher, contextOpts, tag) {
       check(`${ctxs}: the canvas rect is the same on a linked and a non-linked frame`, JSON.stringify(free.cv) === JSON.stringify(r.cv) && free.zoom === r.zoom, JSON.stringify([free.cv, r.cv]));
       check(`${ctxs}: the pad's right edge is left of the drawer`, r.padInsideDrawer, r.rect);
       check(`${ctxs}: the banner text does not overflow the banner`, !r.overflow);
+      if (r.landscape) {
+        check(`${ctxs}: landscape banner sits under the pad (top at or below the pad bottom)`, r.bannerRaw.t >= r.padRaw.b - 0.5, JSON.stringify([r.padRaw, r.bannerRaw]));
+        check(`${ctxs}: landscape banner lies within the pad column`, r.bannerRaw.l >= r.padRaw.l - 0.5 && r.bannerRaw.r <= r.padRaw.r + 0.5, JSON.stringify([r.padRaw, r.bannerRaw]));
+        check(`${ctxs}: landscape banner (with its shadow) fits inside the work area`, r.bannerRaw.b + 4 <= r.ovr.b + 0.5, JSON.stringify([r.bannerRaw, r.ovr]));
+      }
       if (first) { first = false; }
       if (mode === '3x') zoomRow[`character drawer ${open ? 'open' : 'closed'}`] = r.zoom;
     }

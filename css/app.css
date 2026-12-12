@@ -53,7 +53,7 @@ body.has-selbar { --selbar-h: 60px; }
 body:not([data-kind="character"]) #anim-overlay { display: none; }
 #anim-overlay [hidden] { display: none; }
 
-/* Direction pad (top right; steps left of the layers drawer through --inset-r) and the linked banner (top centre). */
+/* Direction pad (top right; steps left of the layers drawer through --inset-r). Landscape: the linked banner sits in the same column right under the pad. Portrait: it sits in the top band between the preview and the pad. */
 .dirpad { position: absolute; top: 8px; right: calc(8px + var(--inset-r, 0px)); display: grid; grid-template-columns: repeat(3, 48px); grid-auto-rows: 48px; gap: 4px; }
 .dp-btn { position: relative; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .dp-btn:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
@@ -61,7 +61,7 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
 .dp-mark { position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; color: var(--rune); }
 .dp-mark svg { width: 16px; height: 16px; display: block; }
 .dp-btn[aria-pressed="true"] .dp-mark { color: var(--bunker); }
-.link-banner { position: absolute; top: 8px; left: 168px; right: calc(168px + var(--inset-r, 0px)); width: fit-content; margin: 0 auto; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; background: var(--cloth); color: var(--chalk); font-size: 15px; line-height: 1.4; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); border-left: 4px solid var(--rune); }
+.link-banner { position: absolute; top: 168px; right: calc(8px + var(--inset-r, 0px)); width: 152px; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 4px 6px 4px 12px; background: var(--cloth); color: var(--chalk); font-size: 15px; line-height: 1.4; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); border-left: 4px solid var(--rune); }
 /* loop preview: landscape = a narrow column in the left margin beside the canvas, portrait = a row in the top band left of the banner */
 .anim-preview { position: absolute; left: 8px; top: 8px; box-sizing: border-box; padding: 4px; background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); }
 .ap-head { height: 28px; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; background: var(--cloth-lo); font-size: 15px; line-height: 1; color: var(--dust); }
@@ -79,7 +79,7 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
 .anim-preview.collapsed .ap-chip { display: block; }
 @media (orientation: portrait) {
   .ap-body { flex-direction: row; align-items: flex-start; gap: 4px; }
-  .link-banner { left: 264px; right: 168px; }
+  .link-banner { top: 8px; left: 264px; right: 168px; width: fit-content; margin: 0 auto; flex-direction: row; align-items: center; }
 }
 .lb-text { min-width: 0; overflow-wrap: anywhere; }
 .lb-btn { flex: none; min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
