@@ -90,7 +90,16 @@ export function mountAnimStrip(root, api) {
       thumbBtns.push(el('button', { class: 'fs-thumb', type: 'button', 'data-frame': key, 'aria-pressed': String(i === k.index), 'aria-label': A.frame(i + 1),
         onclick: () => api.gotoFrame(key) }, drawThumb(doc, key), el('span', { class: 'num', text: String(i + 1) })));
     }
+    const keep = thumbs.scrollLeft;
     thumbs.replaceChildren(...thumbBtns);
+    thumbs.scrollLeft = keep;
+    // the open frame's thumbnail is always fully visible (the group scrolls sideways when frames do not fit)
+    const cur = thumbBtns[k.index];
+    if (cur) {
+      const g = thumbs.getBoundingClientRect(), t = cur.getBoundingClientRect();
+      if (t.left < g.left) thumbs.scrollLeft -= g.left - t.left;
+      else if (t.right > g.right) thumbs.scrollLeft += t.right - g.right;
+    }
 
     // a button is disabled exactly when its op would be blocked
     const linked = isLinkedFrame(doc, doc.frame);

@@ -83,12 +83,16 @@ body:not([data-kind="character"]) #anim-overlay { display: none; }
 }
 .lb-text { min-width: 0; overflow-wrap: anywhere; }
 .lb-btn { flex: none; min-height: 44px; padding: 0 12px; font-size: 15px; background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; white-space: nowrap; }
-#framestrip { grid-area: frames; display: none; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
+#framestrip { grid-area: frames; display: none; flex-wrap: nowrap; align-items: center; gap: 6px 10px; padding: 6px 8px; box-sizing: border-box; background: var(--bunker); box-shadow: 0 -4px 0 var(--cloth-lo); position: relative; z-index: 5; min-width: 0; }
 body[data-kind="character"] #framestrip { display: flex; }
 .fs-pose, .fs-btn, .fs-feet { background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .fs-pose:active:not(:disabled), .fs-btn:active:not(:disabled), .fs-feet:active, .fs-thumb:active { box-shadow: inset 2px 2px 0 var(--cloth-lo), inset -2px -2px 0 var(--cloth-hi); }
 .fs-group { display: flex; align-items: center; gap: 4px; }
-.fs-pose { width: 56px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 15px; }
+.fs-poses, .fs-ops { flex: none; }
+.fs-thumbs { flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.fs-thumbs::-webkit-scrollbar { display: none; }
+.fs-thumb { flex: none; }
+.fs-pose { width: 48px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 15px; }
 .fs-pose .num { font-size: 11px; color: var(--dust); }
 .fs-pose[aria-pressed="true"], .fs-onion[aria-pressed="true"] { background: var(--lantern); color: var(--bunker); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
 .fs-pose[aria-pressed="true"] .num { color: var(--bunker); }
@@ -99,11 +103,11 @@ body[data-kind="character"] #framestrip { display: flex; }
 .fs-btn { width: 48px; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; }
 .fs-lbl { font-family: "Departure", monospace; font-size: 11px; line-height: 12px; white-space: nowrap; }
 .fs-btn:disabled { opacity: 0.4; }
-.fs-feet { height: 56px; min-width: 76px; padding: 0 10px; font-size: 15px; }
+.fs-feet { height: 56px; min-width: 72px; padding: 0 10px; font-size: 15px; }
 #framestrip [hidden] { display: none; }
 .feet-pop { display: flex; flex-direction: column; gap: 4px; width: 200px; animation-name: pop-in-up; }
 @keyframes pop-in-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (orientation: portrait) { .fs-thumbs { order: 3; } }
+@media (orientation: portrait) { #framestrip { flex-wrap: wrap; } .fs-thumbs { order: 3; flex: 1 1 100%; } }
 
 #workspace {
   grid-area: work;

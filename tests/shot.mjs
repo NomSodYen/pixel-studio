@@ -827,7 +827,7 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   const small = r.btns.filter((b) => b.w < 43.5 || b.h < 43.5);
   check(`${tag}: ${r.btns.length} visible strip buttons`, r.btns.length >= 12, String(r.btns.length));
   check(`${tag}: every strip button is at least 44x44`, small.length === 0, JSON.stringify(small));
-  check(`${tag}: strip right edge is inside the viewport`, r.strip.r <= r.vw + 0.5 && r.strip.l >= 0 && r.btns.every((b) => b.r <= r.vw + 0.5 && b.l >= -0.5), JSON.stringify(r.strip));
+  check(`${tag}: strip right edge is inside the viewport`, r.strip.r <= r.vw + 0.5 && r.strip.l >= 0 && r.btns.filter((b) => !/\//.test(b.n)).every((b) => b.r <= r.vw + 0.5 && b.l >= -0.5), JSON.stringify(r.strip));
   check(`${tag}: strip bottom stays above the palette bar and in the viewport`, r.strip.b <= r.vh && r.strip.t >= r.ws.b - 1, JSON.stringify(r));
   check(`${tag}: no horizontal overflow`, r.sw <= r.vw, String(r.sw));
   check(`${tag}: zoom is an integer >= 4`, Number.isInteger(r.zoom) && r.zoom >= 4, `zoom=${r.zoom}`);
@@ -914,7 +914,7 @@ async function charShots(label, launcher, contextOpts, file, tag) {
   const geo = () => page.evaluate(() => {
     const v = window.__ps.view.view, st = document.getElementById('framestrip').getBoundingClientRect();
     const tops = new Set([...document.querySelectorAll('#framestrip button')].filter((b) => b.offsetParent !== null).map((b) => Math.round(b.getBoundingClientRect().top / 40)));
-    return { zoom: v.zoom, panX: v.panX, panY: v.panY, h: Math.round(st.height), w: Math.round(st.width), right: Math.round(Math.max(...[...document.querySelectorAll('#framestrip button')].filter((b) => b.offsetParent !== null).map((b) => b.getBoundingClientRect().right))) };
+    return { zoom: v.zoom, panX: v.panX, panY: v.panY, h: Math.round(st.height), w: Math.round(st.width), right: Math.round(Math.max(...[...document.querySelectorAll('#framestrip button:not(.fs-thumb)')].filter((b) => b.offsetParent !== null).map((b) => b.getBoundingClientRect().right))) };
   });
   await page.locator('#framestrip [data-pose="idle"]').click();
   const g0 = await geo();
@@ -1051,6 +1051,103 @@ async function overlaySafe(label, launcher, contextOpts, tag) {
 }
 
 // the menu popover on a character doc (the ทิศ row), for the owner to look at
+// R15: the strip never wraps in landscape, never changes height between poses, and keeps every pose tab and
+// op button fully visible and tappable. Run on the iPad Pro 11, the owner's iPad 8 and an iPad mini-size screen.
+async function stripStable(label, launcher, contextOpts, tag) {
+  console.log(`== strip stable ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  const landscape = contextOpts.viewport.width > contextOpts.viewport.height;
+  const geo = () => page.evaluate(() => {
+    const v = window.__ps.view.view, st = document.getElementById('framestrip').getBoundingClientRect();
+    return { h: Math.round(st.height), zoom: v.zoom, panX: v.panX, panY: v.panY };
+  });
+  const layout = () => page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const st = document.getElementById('framestrip').getBoundingClientRect();
+    const cy = (e) => { const q = e.getBoundingClientRect(); return (q.top + q.bottom) / 2; };
+    const tapBtns = [...document.querySelectorAll('#framestrip .fs-pose, #framestrip .fs-btn, #framestrip .fs-feet')].filter((b) => b.offsetParent !== null);
+    const bad = [];
+    for (const b of tapBtns) {
+      const q = b.getBoundingClientRect();
+      const inside = q.left >= -0.5 && q.top >= -0.5 && q.right <= vw + 0.5 && q.bottom <= vh + 0.5;
+      const hit = document.elementFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2);
+      if (!inside || !(hit && b.contains(hit))) bad.push({ n: b.dataset.pose || b.dataset.op || b.className, inside, hit: hit ? hit.className : null, r: [q.left, q.right] });
+    }
+    const rowEls = [...document.querySelectorAll('#framestrip .fs-pose, #framestrip .fs-thumbs, #framestrip .fs-btn, #framestrip .fs-feet')].filter((b) => b.offsetParent !== null);
+    const cys = rowEls.map(cy);
+    const poseCy = [...document.querySelectorAll('#framestrip .fs-pose, #framestrip .fs-btn, #framestrip .fs-feet')].filter((b) => b.offsetParent !== null).map(cy);
+    return { bad, oneRow: Math.max(...cys) - Math.min(...cys) <= 12, row1: Math.max(...poseCy) - Math.min(...poseCy) <= 12, n: tapBtns.length, stripH: Math.round(st.height) };
+  });
+  const cases = [['human', ['attack', 'death', 'hurt', 'walk']], ['animal', ['walk', 'attack', 'death']]];
+  for (const [template, poses] of cases) {
+    await page.evaluate((t) => window.__ps.newProject({ kind: 'character', name: 'c', template: t }), template);
+    await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+    await page.locator('#framestrip [data-pose="idle"]').click();
+    await page.waitForTimeout(200);
+    const g0 = await geo();
+    const lay0 = await layout();
+    check(`${tag} ${template}: pose tabs and op buttons are fully visible and tappable`, lay0.bad.length === 0 && lay0.n >= 10, JSON.stringify(lay0));
+    if (landscape) check(`${tag} ${template}: landscape strip is one row on idle`, lay0.oneRow && g0.h <= 84, JSON.stringify([lay0, g0]));
+    for (const pose of poses) {
+      await page.locator(`#framestrip [data-pose="${pose}"]`).click();
+      await page.waitForTimeout(150);
+      const g1 = await geo();
+      const lay = await layout();
+      await page.locator('#framestrip [data-pose="idle"]').click();
+      await page.waitForTimeout(150);
+      const g2 = await geo();
+      check(`${tag} ${template}: idle -> ${pose} -> idle keeps strip height, zoom and canvas rect`, JSON.stringify(g0) === JSON.stringify(g1) && JSON.stringify(g1) === JSON.stringify(g2), JSON.stringify([g0, g1, g2]));
+      check(`${tag} ${template} ${pose}: tabs and buttons visible and tappable${landscape ? ', one row' : ''}`, lay.bad.length === 0 && (!landscape || lay.oneRow), JSON.stringify(lay));
+    }
+  }
+  // the last frame of ตาย is scrolled fully into the thumbnail group
+  await page.evaluate(() => window.__ps.gotoFrame('death/down/5'));
+  await page.waitForTimeout(150);
+  const last = await page.evaluate(() => {
+    const g = document.querySelector('#framestrip .fs-thumbs').getBoundingClientRect();
+    const t = document.querySelector('#framestrip [data-frame="death/down/5"]').getBoundingClientRect();
+    return { inside: t.left >= g.left - 0.5 && t.right <= g.right + 0.5 && t.top >= g.top - 0.5 && t.bottom <= g.bottom + 0.5, g: [g.left, g.right], t: [t.left, t.right] };
+  });
+  check(`${tag}: death frame 6 thumbnail is fully inside the thumbnail group`, last.inside, JSON.stringify(last));
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  // undo / pad style jumps scroll too
+  await page.evaluate(() => window.__ps.gotoFrame('death/down/0'));
+  await page.evaluate(() => window.__ps.gotoFrame('death/down/4'));
+  const mid = await page.evaluate(() => {
+    const g = document.querySelector('#framestrip .fs-thumbs').getBoundingClientRect();
+    const t = document.querySelector('#framestrip [data-frame="death/down/4"]').getBoundingClientRect();
+    return t.left >= g.left - 0.5 && t.right <= g.right + 0.5;
+  });
+  check(`${tag}: frame 5 of ตาย is scrolled into view too`, mid);
+  // room for one more 48x56 op button (the Task 9 grid button)
+  await page.evaluate(() => window.__ps.gotoFrame('death/down/0'));
+  await page.waitForTimeout(150);
+  const before = await geo();
+  await page.evaluate(() => {
+    const b = document.createElement('button');
+    b.className = 'fs-btn dummy-extra';
+    b.style.cssText = 'width:48px;height:56px';
+    document.querySelector('#framestrip .fs-ops').append(b);
+  });
+  await page.waitForTimeout(150);
+  const after = await geo();
+  const lay = await layout();
+  const roomOk = lay.bad.length === 0 && JSON.stringify(before) === JSON.stringify(after) && (landscape ? lay.oneRow : lay.row1 || contextOpts.viewport.width < 800);
+  console.log(`  ${tag}: with one more op button strip height ${before.h} -> ${after.h}, row1 ${lay.row1}, oneRow ${lay.oneRow}`);
+  check(`${tag}: room for one more 48x56 op button without wrapping or clipping`, roomOk, JSON.stringify({ before, after, lay }));
+  await page.evaluate(() => document.querySelector('.dummy-extra').remove());
+  check(`${tag}: strip no console errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 async function charMenuShot() {
   const browser = await webkit.launch({ headless: true });
   const ctx = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
@@ -1079,6 +1176,9 @@ try {
     // the owner's iPad (8th generation): 810x1080 / 1080x810, DPR 2, touch
     const ipad8 = { ...dev, viewport: { width: dev.viewport.width > dev.viewport.height ? 1080 : 810, height: dev.viewport.width > dev.viewport.height ? 810 : 1080 } };
     await overlaySafe(`webkit iPad 8 ${ipad8.viewport.width}x${ipad8.viewport.height}`, webkit, ipad8, `ipad8 ${ipad8.viewport.width}x${ipad8.viewport.height}`);
+    await stripStable(`webkit iPad 8 ${ipad8.viewport.width}x${ipad8.viewport.height}`, webkit, ipad8, `strip ipad8 ${ipad8.viewport.width}x${ipad8.viewport.height}`);
+    await stripStable(`webkit iPad mini-size ${mini.viewport.width}x${mini.viewport.height}`, webkit, mini, `strip mini ${mini.viewport.width}x${mini.viewport.height}`);
+    await stripStable(`webkit iPad Pro 11 ${dev.viewport.width}x${dev.viewport.height}`, webkit, { ...dev }, `strip pro11 ${dev.viewport.width}x${dev.viewport.height}`);
     await overlaySafe(`webkit iPad mini-size ${mini.viewport.width}x${mini.viewport.height}`, webkit, mini, `mini ${mini.viewport.width}x${mini.viewport.height}`);
   }
   await charMenuShot();
