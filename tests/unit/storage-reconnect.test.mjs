@@ -52,8 +52,10 @@ function makeFake({ failFirstTx = 'InvalidStateError' } = {}) {
 async function withFake(opts, fn) {
   const prev = globalThis.indexedDB;
   const fake = makeFake(opts);
+  const prevRange = globalThis.IDBKeyRange;
   globalThis.indexedDB = fake.indexedDB;
-  try { await fn(fake); } finally { globalThis.indexedDB = prev; }
+  globalThis.IDBKeyRange = { bound: (lo, hi) => ({ lo, hi }) }; // deleteProject always clears the cel range
+  try { await fn(fake); } finally { globalThis.indexedDB = prev; globalThis.IDBKeyRange = prevRange; }
 }
 
 test('a connection that throws InvalidStateError once is reopened and the call retried', async () => {

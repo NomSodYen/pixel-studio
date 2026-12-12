@@ -1053,10 +1053,182 @@ async function charGrid(b) {
   await browser.close();
 }
 
+// ---------- release 2a: Home, new character, character cards (Task 10) ----------
+// frame key -> sorted non-empty pixel indexes, for every layer's cels (empty frames cost nothing).
+const allCels = (page) => page.evaluate(() => {
+  const out = {};
+  window.__ps.doc.layers.forEach((L, li) => {
+    for (const [k, img] of L.cels) {
+      const px = [];
+      for (let i = 0; i < img.data.length; i++) if (img.data[i] !== 0) px.push(i);
+      if (px.length) out[`${li}:${k}`] = px.join(',');
+    }
+  });
+  return out;
+});
+const sameCels = (a, b) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.length > 0 && ka.join('|') === kb.join('|') && ka.every((k) => a[k] === b[k]); };
+// true when the card's thumbnail image has at least one non-transparent pixel
+const thumbHasPixels = (page, name) => page.evaluate(async (name) => {
+  const card = [...document.querySelectorAll('.card')].find((c) => c.querySelector('.card-name').textContent === name);
+  const img = card && card.querySelector('img.card-thumb');
+  if (!img) return false;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) return true;
+  return false;
+}, name);
+const cardByName = (page, name) => page.locator('.card', { has: page.locator('.card-name', { hasText: name }) });
+const toHome = async (page) => { await page.locator('#btn-home').click(); await page.waitForFunction(() => document.body.dataset.screen === 'home'); };
+const openCard = async (page, name) => { await cardByName(page, name).locator('.card-open').click(); await page.waitForFunction(() => document.body.dataset.screen === 'editor'); };
+const cardMenu = async (page, name, item) => { await cardByName(page, name).locator('.card-more').click(); await page.locator(`.card-pop .pop-item.${item}`).click(); };
+
+async function charHome(b) {
+  console.log(`-- charHome new character, cards, duplicate, rename, delete, backup/restore (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  // create through the real sheet
+  await page.locator('#btn-new').click();
+  await page.locator('.new-sheet').waitFor();
+  check('ภาพ is preselected', (await page.locator('.kind-card[aria-pressed="true"]').getAttribute('data-kind')) === 'image');
+  await page.locator('.kind-card[data-kind="character"]').click();
+  check('the character fields show and the size fields hide', await page.locator('.char-fields').isVisible() && !(await page.locator('.preset-row').isVisible()));
+  check('the default name is ตัวละคร 1', (await page.locator('.new-sheet input[type="text"]').inputValue()) === 'ตัวละคร 1');
+  check('คน and ตัวละคร default to the first choices', (await page.locator('[data-template][aria-pressed="true"]').getAttribute('data-template')) === 'human' && (await page.locator('[data-dirmode][aria-pressed="true"]').getAttribute('data-dirmode')) === 'mirror');
+  await page.locator('.new-sheet input[type="text"]').fill('ซอมบี้ทดสอบ');
+  await page.locator('.mbtn.primary').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  check('the editor shows the strip for the new character', await page.locator('#framestrip').isVisible() && (await page.evaluate(() => `${window.__ps.doc.kind}/${window.__ps.doc.name}/${window.__ps.doc.sheet.template}/${window.__ps.doc.sheet.dirMode}`)) === 'character/ซอมบี้ทดสอบ/human/mirror');
+  const id0 = await page.evaluate(() => window.__ps.doc.id);
+  await settle(page);
+  await toHome(page);
+  check('the card has the ตัวละคร badge', (await cardByName(page, 'ซอมบี้ทดสอบ').locator('.card-badge').textContent()) === 'ตัวละคร');
+  check('an empty character has an empty thumbnail', !(await thumbHasPixels(page, 'ซอมบี้ทดสอบ')));
+  // draw on two frames
+  await openCard(page, 'ซอมบี้ทดสอบ');
+  await pen(page, [[4, 6], [12, 6]]);
+  await page.evaluate(() => window.__ps.gotoFrame('walk/right/2'));
+  await pen(page, [[4, 10], [12, 10]]);
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  const orig = await allCels(page);
+  check('two frames are drawn', Object.keys(orig).length === 2);
+  await settle(page);
+  await toHome(page);
+  check('after drawing on idle/down/0 the thumbnail is not empty', await thumbHasPixels(page, 'ซอมบี้ทดสอบ'));
+  // duplicate
+  await cardMenu(page, 'ซอมบี้ทดสอบ', 'dup');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+  const copyName = 'ซอมบี้ทดสอบ (สำเนา)';
+  check('the copy keeps the badge', (await cardByName(page, copyName).locator('.card-badge').count()) === 1);
+  await openCard(page, copyName);
+  const copyId = await page.evaluate(() => window.__ps.doc.id);
+  check('the copy has a new id and identical frames', copyId !== id0 && sameCels(await allCels(page), orig));
+  await toHome(page);
+  // rename keeps the frames
+  await cardMenu(page, copyName, 'rename');
+  await page.locator('.modal input.field').fill('ซอมบี้ใหม่');
+  await page.locator('.mbtn.primary').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.card-name')].some((n) => n.textContent === 'ซอมบี้ใหม่'));
+  await openCard(page, 'ซอมบี้ใหม่');
+  check('rename keeps every frame, id and kind', sameCels(await allCels(page), orig) && (await page.evaluate(() => window.__ps.doc.kind)) === 'character');
+  check('the renamed copy kept its id', (await page.evaluate(() => window.__ps.doc.id)) === copyId);
+  await toHome(page);
+  // delete the copy: its cels go too
+  check('the copy has cel records before delete', (await page.evaluate((i) => window.__ps.store.countCels(i), copyId)) === 2);
+  await cardMenu(page, 'ซอมบี้ใหม่', 'del');
+  await page.locator('.mbtn.danger').click();
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  check('delete leaves no cel records of the copy', (await page.evaluate((i) => window.__ps.store.countCels(i), copyId)) === 0);
+  check('the original still has its cel records', (await page.evaluate((i) => window.__ps.store.countCels(i), id0)) === 2);
+  // backup with one image and one character, restored in a fresh context
+  await page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'รูปคู่' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  await pen(page, [[2, 2], [10, 2]]);
+  const imgBefore = await painted(page);
+  await settle(page);
+  await toHome(page);
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+  const dl = await download(page, () => page.locator('#btn-backup').click());
+  const parsed = parseBackup(dl.text);
+  check('the backup holds the image and the character', parsed.projects.length === 2 && parsed.projects.some((p) => p.doc.kind === 'character'));
+  await browser.close();
+  const fresh = await open(b);
+  const [chooser] = await Promise.all([fresh.page.waitForEvent('filechooser', { timeout: 8000 }), fresh.page.locator('#btn-restore').click()]);
+  await chooser.setFiles(dl.file);
+  await fresh.page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+  check('both cards are back, the character with its badge', (await fresh.page.locator('.card-badge').count()) === 1 && (await cardByName(fresh.page, 'ซอมบี้ทดสอบ').locator('.card-badge').count()) === 1);
+  await openCard(fresh.page, 'ซอมบี้ทดสอบ');
+  check('the restored character has every frame', sameCels(await allCels(fresh.page), orig));
+  await toHome(fresh.page);
+  await openCard(fresh.page, 'รูปคู่');
+  check('the restored image has its pixels', same(await painted(fresh.page), imgBefore));
+  check('no console errors', errors.length === 0 && fresh.errors.length === 0, errors.concat(fresh.errors).join(' | '));
+  await fresh.browser.close();
+}
+
+// R17: a stray cel record never makes a character unopenable, and delete always clears the cel range.
+const rawPutCel = (page, k) => page.evaluate((k) => new Promise((resolve, reject) => {
+  const r = indexedDB.open('pixel-studio');
+  r.onsuccess = () => {
+    const db = r.result;
+    const t = db.transaction('cels', 'readwrite');
+    t.objectStore('cels').put({ k, data: new Uint32Array(1024).fill(0xff0000ff) });
+    t.oncomplete = () => { db.close(); resolve(); };
+    t.onerror = () => reject(t.error);
+  };
+  r.onerror = () => reject(r.error);
+}), k);
+
+async function charStray(b) {
+  console.log(`-- charStray stray cel records, delete clears the cel range (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'stray' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  await pen(page, [[4, 6], [12, 6]]);
+  const orig = await allCels(page);
+  const { id, layerId } = await page.evaluate(() => ({ id: window.__ps.doc.id, layerId: window.__ps.doc.layers[0].id }));
+  await settle(page);
+  await toHome(page);
+  await rawPutCel(page, `${id}|no-such-layer|idle/down/0`); // layer id not in the doc
+  await rawPutCel(page, `${id}|${layerId}|walk/right/99`); // frame key not valid for the template
+  await rawPutCel(page, `${id}|${layerId}|bogus`); // not a frame key at all
+  await rawPutCel(page, `${id}|a|b|idle/down/1`); // a restored layer id that contains '|'
+  check('four stray records are in the store next to the real one', (await page.evaluate((i) => window.__ps.store.countCels(i), id)) === 5);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  await openCard(page, 'stray');
+  check('the character opens with its drawn frame intact', sameCels(await allCels(page), orig));
+  await toHome(page);
+  const dl = await download(page, () => page.locator('#btn-backup').click());
+  const doc = parseBackup(dl.text).projects[0].doc;
+  const cel = doc.layers[0].cels.get('idle/down/0');
+  check('a backup of it still contains the valid frame', !!cel && cel.data.some((v) => v !== 0) && doc.layers[0].cels.size === 1, String(doc.layers[0].cels.size));
+  // delete always clears the range: record is a character, record is an image, record is gone
+  await cardMenu(page, 'stray', 'del');
+  await page.locator('.mbtn.danger').click();
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 0);
+  check('deleting the character clears every cel record, strays too', (await page.evaluate((i) => window.__ps.store.countCels(i), id)) === 0);
+  await page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'imgrec' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const imgId = await page.evaluate(() => window.__ps.doc.id);
+  await settle(page);
+  await toHome(page);
+  await rawPutCel(page, `${imgId}|l1|idle/down/0`);
+  await rawPutCel(page, 'gone-id|l1|idle/down/0');
+  check('cels exist under an image record and under a missing record', (await page.evaluate(() => window.__ps.store.countCels('gone-id'))) === 1 && (await page.evaluate((i) => window.__ps.store.countCels(i), imgId)) === 1);
+  await page.evaluate(async (i) => { await window.__ps.store.deleteProject(i); await window.__ps.store.deleteProject('gone-id'); }, imgId);
+  check('delete clears the cel range of a non-character record', (await page.evaluate((i) => window.__ps.store.countCels(i), imgId)) === 0);
+  check('delete clears the cel range of an id with no record', (await page.evaluate(() => window.__ps.store.countCels('gone-id'))) === 0);
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid, charHome, charStray]) {
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

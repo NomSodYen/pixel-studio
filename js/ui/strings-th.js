@@ -200,6 +200,7 @@ export const TH = {
     hoursAgo: (n) => `${n} ชั่วโมงที่แล้ว`,
     yesterday: 'เมื่อวาน',
     daysAgo: (n) => `${n} วันที่แล้ว`,
+    charBadge: 'ตัวละคร',
   },
   newSheet: {
     title: 'งานใหม่',
@@ -210,6 +211,17 @@ export const TH = {
     defaultName: (n) => `งานใหม่ ${n}`,
     invalid: 'ขนาดต้องอยู่ระหว่าง 1 ถึง 256',
     create: 'สร้าง',
+    kind: 'ชนิดงาน',
+    kindImage: 'ภาพ',
+    kindChar: 'ตัวละคร / ซอมบี้',
+    template: 'แม่แบบ',
+    human: 'คน',
+    animal: 'สัตว์',
+    framesPerDir: (n) => `${n} เฟรมต่อทิศ`,
+    dirs: 'ทิศ',
+    dirMirror: 'กลับด้านให้',
+    dirAll8: 'วาดเองครบ 8 ทิศ',
+    defaultCharName: (n) => `ตัวละคร ${n}`,
   },
   onboarding: {
     cards: [

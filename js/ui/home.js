@@ -5,6 +5,7 @@ import { TH } from './strings-th.js';
 import { openModal, toast } from './feedback.js';
 import { backupDue } from '../core/files.js';
 import { getLastBackupAt } from './files.js';
+import { SHEET } from '../core/sheet-spec.js';
 
 // ---------- Thai dates ----------
 const MIN = 60000, HOUR = 3600000;
@@ -83,6 +84,7 @@ export function mountHome(root, api) {
         el('span', { class: 'thumb-frame' }, thumb),
         el('span', { class: 'card-name', text: p.name }),
         el('span', { class: 'card-date', text: relativeThai(p.updatedAt, now) }));
+      if (p.kind === 'character') open.append(el('span', { class: 'card-badge', text: H.charBadge }));
       open.addEventListener('click', () => api.onOpen(p.id));
       const more = el('button', { class: 'card-more tbtn', type: 'button', 'aria-label': `${H.more}: ${p.name}`, 'aria-haspopup': 'menu' }, icon('menu'));
       more.addEventListener('click', () => openMenu(p, more));
@@ -173,9 +175,15 @@ export function mountHome(root, api) {
 
   function newSheet() {
     let size = { w: 32, h: 32 };
+    let kind = 'image';
+    let template = 'human';
+    let dirMode = 'mirror';
     const used = new Set(projects.map((p) => p.name));
     let n = projects.length + 1;
     while (used.has(N.defaultName(n))) n++;
+    let nc = projects.filter((p) => p.kind === 'character').length + 1;
+    while (used.has(N.defaultCharName(nc))) nc++;
+    const defaultName = () => (kind === 'character' ? N.defaultCharName(nc) : N.defaultName(n));
 
     const presetBtns = PRESETS.map((s) => {
       const side = 14 + Math.round(Math.log2(s / 16) * 10); // tile glyph grows with the size
@@ -200,34 +208,66 @@ export function mountHome(root, api) {
     const nameIn = el('input', { class: 'field', type: 'text', maxlength: String(NAME_MAX), value: N.defaultName(n), 'aria-label': N.name });
     nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
 
-    const body = el('div', { class: 'new-sheet' },
+    // two choice cards: ภาพ (default) and ตัวละคร / ซอมบี้
+    const kindBtn = (k, label) => el('button', { class: 'kind-card', type: 'button', 'data-kind': k, 'aria-pressed': String(k === kind), text: label });
+    const kindBtns = [kindBtn('image', N.kindImage), kindBtn('character', N.kindChar)];
+    const choiceRow = (label, key, choices, get, set) => {
+      const btns = choices.map(([v, text, sub]) => {
+        const b = el('button', { class: 'choice', type: 'button', [`data-${key}`]: v, 'aria-pressed': String(get() === v) },
+          el('span', { class: 'choice-main', text: text }), sub ? el('span', { class: 'choice-sub', text: sub }) : null);
+        b.addEventListener('click', () => { set(v); for (const x of btns) x.setAttribute('aria-pressed', String(x.dataset[key] === v)); });
+        return b;
+      });
+      return el('div', { class: 'choice-block' }, el('span', { class: 'choice-label', text: label }), el('div', { class: 'choice-row', role: 'group', 'aria-label': label }, btns));
+    };
+    const charFields = el('div', { class: 'char-fields', hidden: true },
+      choiceRow(N.template, 'template', [
+        ['human', N.human, N.framesPerDir(SHEET.templates.human.idle.frames + SHEET.templates.human.walk.frames + SHEET.templates.human.attack.frames + SHEET.templates.human.hurt.frames + SHEET.templates.human.death.frames)],
+        ['animal', N.animal, N.framesPerDir(SHEET.templates.animal.idle.frames + SHEET.templates.animal.walk.frames + SHEET.templates.animal.attack.frames + SHEET.templates.animal.hurt.frames + SHEET.templates.animal.death.frames)],
+      ], () => template, (v) => { template = v; }),
+      choiceRow(N.dirs, 'dirmode', [['mirror', N.dirMirror], ['all8', N.dirAll8]], () => dirMode, (v) => { dirMode = v; }));
+    const imageFields = el('div', { class: 'image-fields' },
       el('div', { class: 'preset-row', role: 'group', 'aria-label': N.size }, presetBtns),
       el('div', { class: 'size-row' },
         el('label', { class: 'size-cell' }, el('span', { text: N.width }), wIn),
         el('span', { class: 'times', 'aria-hidden': 'true', text: '×' }),
         el('label', { class: 'size-cell' }, el('span', { text: N.height }), hIn)),
-      err,
+      err);
+    const body = el('div', { class: 'new-sheet' },
+      el('div', { class: 'kind-row', role: 'group', 'aria-label': N.kind }, kindBtns),
+      imageFields, charFields,
       el('label', { class: 'name-row' }, el('span', { text: N.name }), nameIn));
+    for (const b of kindBtns) {
+      b.addEventListener('click', () => {
+        const next = b.dataset.kind;
+        if (next === kind) return;
+        if (nameIn.value === defaultName()) { kind = next; nameIn.value = defaultName(); } else kind = next; // keep a name the owner typed
+        for (const x of kindBtns) x.setAttribute('aria-pressed', String(x.dataset.kind === kind));
+        update();
+      });
+    }
 
-    function valid() { return SIZE_OK(wIn.value) && SIZE_OK(hIn.value); }
+    function valid() { return kind === 'character' || (SIZE_OK(wIn.value) && SIZE_OK(hIn.value)); }
     function update() {
       const ok = valid();
-      err.hidden = ok;
+      imageFields.hidden = kind === 'character';
+      charFields.hidden = kind !== 'character';
+      err.hidden = SIZE_OK(wIn.value) && SIZE_OK(hIn.value);
       wIn.setAttribute('aria-invalid', String(!SIZE_OK(wIn.value)));
       hIn.setAttribute('aria-invalid', String(!SIZE_OK(hIn.value)));
       createBtn.disabled = !ok;
       for (const b of presetBtns) {
         const s = b.dataset.size;
-        b.setAttribute('aria-pressed', String(ok && wIn.value === s && hIn.value === s));
+        b.setAttribute('aria-pressed', String(SIZE_OK(wIn.value) && SIZE_OK(hIn.value) && wIn.value === s && hIn.value === s));
       }
     }
     let createBtn;
     function go() {
       if (!valid()) return;
-      const w = Number(wIn.value), h = Number(hIn.value);
-      const name = nameIn.value.trim() || N.defaultName(n);
+      const name = nameIn.value.trim() || defaultName();
       modal.close();
-      api.onCreate({ w, h, name });
+      if (kind === 'character') { api.onCreate({ kind: 'character', name, template, dirMode }); return; }
+      api.onCreate({ w: Number(wIn.value), h: Number(hIn.value), name });
     }
     const modal = openModal({
       title: N.title,

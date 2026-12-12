@@ -1224,6 +1224,68 @@ async function gridShots(label, launcher, contextOpts, file, tag) {
   await browser.close();
 }
 
+// New-work sheet and character cards (Task 10): nothing clipped, every target >= 44 px, in both orientations.
+async function homeSheetShots(label, launcher, contextOpts, tag, file) {
+  console.log(`== home sheet ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  const geo = () => page.evaluate(() => {
+    const m = document.querySelector('.modal'), q = m.getBoundingClientRect();
+    const btns = [...m.querySelectorAll('button:not([hidden]), input')].filter((b) => b.offsetParent !== null);
+    const small = btns.filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map((b) => b.className + ':' + Math.round(b.getBoundingClientRect().width) + 'x' + Math.round(b.getBoundingClientRect().height));
+    const hidden = btns.filter((b) => { const r = b.getBoundingClientRect(); return r.left < q.left - 0.5 || r.right > q.right + 0.5 || r.top < q.top - 0.5 || r.bottom > q.bottom + 0.5 || r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5; }).map((b) => b.className);
+    const hit = btns.filter((b) => { const r = b.getBoundingClientRect(); const h = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !h || !b.contains(h) && !h.contains(b); }).map((b) => b.className);
+    return { n: btns.length, small, hidden, hit, noScroll: m.scrollHeight <= m.clientHeight + 1, top: Math.round(q.top), bottom: Math.round(q.bottom), vh: innerHeight, sw: document.documentElement.scrollWidth <= innerWidth };
+  });
+  await page.locator('#btn-new').click();
+  await page.locator('.new-sheet').waitFor();
+  await page.waitForTimeout(250);
+  let g = await geo();
+  check(`${tag}: image sheet fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.sw, JSON.stringify(g));
+  await shot(page, `${file}-image.png`);
+  await page.locator('.kind-card[data-kind="character"]').click();
+  await page.waitForTimeout(150);
+  g = await geo();
+  check(`${tag}: character sheet (human, mirror) fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.n >= 8, JSON.stringify(g));
+  await shot(page, `${file}-character.png`);
+  await page.locator('[data-template="animal"]').click();
+  await page.locator('[data-dirmode="all8"]').click();
+  await page.locator('.new-sheet input[type="text"]').fill('ซอมบี้สัตว์ที่ชื่อยาวมากๆ');
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  g = await geo();
+  check(`${tag}: character sheet (animal, all 8) fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll, JSON.stringify(g));
+  const sel = await page.evaluate(() => `${document.querySelector('[data-template][aria-pressed="true"]').dataset.template}/${document.querySelector('[data-dirmode][aria-pressed="true"]').dataset.dirmode}`);
+  check(`${tag}: the choices are marked pressed`, sel === 'animal/all8', sel);
+  await shot(page, `${file}-character-animal.png`);
+  await page.locator('.mbtn.primary').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  const made = await page.evaluate(() => `${window.__ps.doc.kind}/${window.__ps.doc.sheet.template}/${window.__ps.doc.sheet.dirMode}/${window.__ps.doc.name}`);
+  check(`${tag}: สร้าง makes the chosen character`, made === 'character/animal/all8/ซอมบี้สัตว์ที่ชื่อยาวมากๆ', made);
+  await page.evaluate(() => window.__ps.autosave.flush({ commit: true }));
+  await page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'ภาพข้างๆ' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && window.__ps.doc.name === 'ภาพข้างๆ');
+  await page.evaluate(() => window.__ps.autosave.flush({ commit: true }));
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home' && document.querySelectorAll('.card').length === 2);
+  const badge = await page.evaluate(() => {
+    const b = document.querySelector('.card-badge'), c = b.closest('.card'), m = c.querySelector('.card-more');
+    const r = b.getBoundingClientRect(), mr = m.getBoundingClientRect(), cr = c.getBoundingClientRect();
+    const overlap = !(r.right <= mr.left || r.left >= mr.right || r.bottom <= mr.top || r.top >= mr.bottom);
+    return { text: b.textContent, fs: parseFloat(getComputedStyle(b).fontSize), overlap, inside: r.left >= cr.left && r.right <= cr.right && r.top >= cr.top && r.bottom <= cr.bottom, onlyOne: document.querySelectorAll('.card-badge').length, w: Math.round(r.width), h: Math.round(r.height) };
+  });
+  check(`${tag}: one badge on the character card, readable, inside the card, off the menu button`, badge.text === 'ตัวละคร' && badge.onlyOne === 1 && badge.fs >= 11 && !badge.overlap && badge.inside, JSON.stringify(badge));
+  await shot(page, `${file}-cards.png`);
+  check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 async function charMenuShot() {
   const browser = await webkit.launch({ headless: true });
   const ctx = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
@@ -1261,6 +1323,15 @@ try {
     const land = dev.viewport.width > dev.viewport.height;
     const ipad8 = { ...dev, viewport: { width: land ? 1080 : 810, height: land ? 810 : 1080 } };
     await gridShots(`webkit iPad 8 ${ipad8.viewport.width}x${ipad8.viewport.height}`, webkit, ipad8, land ? 'char-grid-landscape.png' : 'char-grid-portrait.png', `grid ipad8 ${ipad8.viewport.width}x${ipad8.viewport.height}`);
+  }
+  for (const dev of [devices['iPad Pro 11 landscape'], devices['iPad Pro 11']]) {
+    const land = dev.viewport.width > dev.viewport.height;
+    const ipad8 = { ...dev, viewport: { width: land ? 1080 : 810, height: land ? 810 : 1080 } };
+    const mini = { ...dev, viewport: { width: land ? 1133 : 744, height: land ? 744 : 1133 } };
+    const o = land ? 'landscape' : 'portrait';
+    await homeSheetShots(`webkit iPad 8 ${o}`, webkit, ipad8, `home ipad8 ${o}`, `home-ipad8-${o}`);
+    await homeSheetShots(`webkit iPad Pro 11 ${o}`, webkit, { ...dev }, `home pro11 ${o}`, `home-pro11-${o}`);
+    await homeSheetShots(`webkit iPad mini-size ${o}`, webkit, mini, `home mini ${o}`, `home-mini-${o}`);
   }
   await charMenuShot();
   await sevenC('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');

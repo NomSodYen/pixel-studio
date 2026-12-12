@@ -2,7 +2,7 @@
 // (nothing touches indexedDB until openStore() is called).
 import { serializeDoc, parseDoc, characterMeta, characterFromMeta } from './pxs.js';
 import { planCelWrites } from './celstore.js';
-import { isCharacter } from './anim.js';
+import { isCharacter, isFrameKey } from './anim.js';
 
 const DB_NAME = 'pixel-studio';
 const DB_VERSION = 2;
@@ -173,7 +173,15 @@ export async function openStore() {
       try {
         if (rec.kind !== 'character') return parseDoc(rec.pxs);
         const cut = id.length + 1;
-        const doc = characterFromMeta(rec.meta, cels.map((c) => [c.k.slice(cut), c.data]));
+        // A stray record (layer not in the doc, or a frame key the template does not have) is skipped, never fatal.
+        const layerIds = new Set(((rec.meta && rec.meta.layers) || []).map((L) => L && L.id));
+        const template = rec.meta && rec.meta.sheet && rec.meta.sheet.template;
+        const valid = cels.filter((c) => {
+          const ck = c.k.slice(cut);
+          const bar = ck.indexOf('|');
+          return bar > 0 && layerIds.has(ck.slice(0, bar)) && isFrameKey(template, ck.slice(bar + 1)) && c.data instanceof Uint32Array && c.data.length === 1024;
+        });
+        const doc = characterFromMeta(rec.meta, valid.map((c) => [c.k.slice(cut), c.data]));
         saved.set(id, new Map(cels.map((c) => [c.k, c.data])));
         return doc;
       } catch (e) {
@@ -192,7 +200,7 @@ export async function openStore() {
         g.onerror = () => reject(toStorageError(g.error));
         g.onsuccess = () => {
           s.delete(id);
-          if (g.result && g.result.kind === 'character') t.objectStore(CELS).delete(celRange(id));
+          t.objectStore(CELS).delete(celRange(id)); // always: the record may be gone or not a character
           resolve();
         };
       }), [STORE, CELS]);
