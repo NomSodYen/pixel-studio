@@ -1286,6 +1286,89 @@ async function homeSheetShots(label, launcher, contextOpts, tag, file) {
   await browser.close();
 }
 
+// Game export (Task 11): the Home header with its 4th button, the Home dialog and the editor dialog fit in both
+// orientations, nothing clipped, every target >= 44 px.
+async function gameExportShots(label, launcher, contextOpts, tag, file) {
+  console.log(`== game export ${label}`);
+  const browser = await launcher.launch({ headless: true });
+  const ctx = await browser.newContext(contextOpts);
+  await ctx.addInitScript(() => { try { localStorage.setItem('ps.onboarded', '1'); } catch { /* ignore */ } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.__ps, null, { timeout: 8000 });
+  for (const name of ['Walker', 'Brute Two', 'ซอมบี้ชื่อยาวมากๆๆ']) {
+    await page.evaluate((n) => window.__ps.newProject({ kind: 'character', name: n }), name);
+    await page.waitForFunction((n) => document.body.dataset.screen === 'editor' && window.__ps.doc.name === n, name);
+    await page.evaluate(() => window.__ps.autosave.flush({ commit: true }));
+  }
+  const geo = (sel) => page.evaluate((sel) => {
+    const m = document.querySelector(sel), q = m.getBoundingClientRect();
+    const btns = [...m.querySelectorAll('button:not([hidden]), input')].filter((b) => b.offsetParent !== null);
+    const small = btns.filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map((b) => b.className + ':' + Math.round(b.getBoundingClientRect().width) + 'x' + Math.round(b.getBoundingClientRect().height));
+    const hidden = btns.filter((b) => { const r = b.getBoundingClientRect(); return r.left < q.left - 0.5 || r.right > q.right + 0.5 || r.top < q.top - 0.5 || r.bottom > q.bottom + 0.5 || r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5; }).map((b) => b.className);
+    const hit = btns.filter((b) => { const r = b.getBoundingClientRect(); const h = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !h || !b.contains(h) && !h.contains(b); }).map((b) => b.className);
+    return { n: btns.length, small, hidden, hit, noScroll: m.scrollHeight <= m.clientHeight + 1, top: Math.round(q.top), bottom: Math.round(q.bottom), vh: innerHeight, sw: document.documentElement.scrollWidth <= innerWidth };
+  }, sel);
+  await page.evaluate(() => window.__ps.goHome());
+  await page.waitForFunction(() => document.body.dataset.screen === 'home' && document.querySelectorAll('.card').length === 3);
+  // header: one row, nothing clipped or wrapped
+  const head = await page.evaluate(() => {
+    const h = document.querySelector('.home-head'), hr = h.getBoundingClientRect();
+    const items = [...h.children].filter((c) => c.offsetParent !== null);
+    const tops = new Set(items.filter((c) => !c.classList.contains('spacer')).map((c) => Math.round(c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2)));
+    const btns = [...h.querySelectorAll('button')].filter((b) => b.offsetParent !== null);
+    const g = document.getElementById('btn-game').getBoundingClientRect();
+    return {
+      oneRow: tops.size === 1, height: Math.round(hr.height), scrollOk: h.scrollWidth <= h.clientWidth + 0.5,
+      inside: btns.every((b) => { const r = b.getBoundingClientRect(); return r.left >= hr.left - 0.5 && r.right <= hr.right + 0.5; }),
+      small: btns.filter((b) => b.getBoundingClientRect().height < 43.5 || b.getBoundingClientRect().width < 43.5).map((b) => b.id),
+      noOverlap: btns.every((b, i) => i === 0 || btns[i - 1].getBoundingClientRect().right <= b.getBoundingClientRect().left + 0.5),
+      textFits: btns.every((b) => b.scrollWidth <= b.clientWidth + 0.5), game: `${Math.round(g.width)}x${Math.round(g.height)}`, n: btns.length, vw: innerWidth,
+      pageScroll: document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+  check(`${tag}: header shows 4 buttons in one row, nothing clipped`, head.n === 4 && head.oneRow && head.scrollOk && head.inside && head.noOverlap && head.textFits && head.small.length === 0 && head.pageScroll, JSON.stringify(head));
+  await shot(page, `${file}-header.png`);
+  // Home dialog: nothing checked, then all three checked with a bad id
+  await page.locator('#btn-game').click();
+  await page.locator('.game-list').waitFor();
+  await page.waitForTimeout(250);
+  let g = await geo('.modal');
+  check(`${tag}: Home dialog fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.sw && g.n >= 6, JSON.stringify(g));
+  await shot(page, `${file}-home-dialog.png`);
+  const picks = page.locator('.game-pick');
+  for (let i = 0; i < 3; i++) await picks.nth(i).check();
+  await page.locator('.game-row').nth(1).locator('.game-id').fill('Bad-Id');
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  g = await geo('.modal');
+  check(`${tag}: Home dialog with an error message still fits`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.sw, JSON.stringify(g));
+  await shot(page, `${file}-home-dialog-error.png`);
+  await page.locator('.mbtn.plain').click();
+  // editor dialog
+  await page.locator('.card-open').first().click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && document.body.dataset.kind === 'character');
+  await page.locator('#btn-menu').click();
+  await page.locator('#menu-game').waitFor();
+  const mrow = await page.locator('#menu-game').boundingBox();
+  const pop = await page.locator('.menu-pop').boundingBox();
+  check(`${tag}: the menu item is >= 44 px and inside the screen`, mrow.height >= 43.5 && mrow.width >= 43.5 && mrow.y >= 0 && pop.y + pop.height <= (await page.evaluate(() => innerHeight)) + 0.5, JSON.stringify({ mrow, pop }));
+  await page.locator('#menu-game').click();
+  await page.locator('.game-export').waitFor();
+  await page.waitForTimeout(250);
+  g = await geo('.modal');
+  check(`${tag}: editor dialog fits, all targets >= 44 px`, g.small.length === 0 && g.hidden.length === 0 && g.hit.length === 0 && g.noScroll && g.sw && g.n === 3, JSON.stringify(g));
+  await shot(page, `${file}-editor-dialog.png`);
+  await page.locator('.game-id').fill('Bad-Id');
+  g = await geo('.modal');
+  check(`${tag}: editor dialog with the error still fits`, g.small.length === 0 && g.hidden.length === 0 && g.noScroll && (await page.locator('.game-export .field-error').isVisible()), JSON.stringify(g));
+  await shot(page, `${file}-editor-dialog-error.png`);
+  check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
+  await browser.close();
+}
+
 async function charMenuShot() {
   const browser = await webkit.launch({ headless: true });
   const ctx = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
@@ -1332,6 +1415,9 @@ try {
     await homeSheetShots(`webkit iPad 8 ${o}`, webkit, ipad8, `home ipad8 ${o}`, `home-ipad8-${o}`);
     await homeSheetShots(`webkit iPad Pro 11 ${o}`, webkit, { ...dev }, `home pro11 ${o}`, `home-pro11-${o}`);
     await homeSheetShots(`webkit iPad mini-size ${o}`, webkit, mini, `home mini ${o}`, `home-mini-${o}`);
+    await gameExportShots(`webkit iPad 8 ${o}`, webkit, ipad8, `game ipad8 ${o}`, `game-ipad8-${o}`);
+    await gameExportShots(`webkit iPad Pro 11 ${o}`, webkit, { ...dev }, `game pro11 ${o}`, `game-pro11-${o}`);
+    await gameExportShots(`webkit iPad mini-size ${o}`, webkit, mini, `game mini ${o}`, `game-mini-${o}`);
   }
   await charMenuShot();
   await sevenC('chromium 1366x768', chromium, { viewport: { width: 1366, height: 768 } }, 'chromium');

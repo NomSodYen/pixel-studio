@@ -23,9 +23,12 @@ import { createAutosave, attachAutosaveEvents, makeThumbDataUrl } from './ui/aut
 import { createOnboarding, onboardingSeen } from './ui/onboarding.js';
 import { createSound } from './ui/sound.js';
 import { viewScale } from './core/files.js';
-import { exportPng, backupEntries, restoreFromText, pickRestoreFile, RESTORE_MAX_BYTES } from './ui/files.js';
+import { exportPng, exportGame, backupEntries, restoreFromText, pickRestoreFile, RESTORE_MAX_BYTES } from './ui/files.js';
 import { shouldRegisterSW } from './core/pwa.js';
 import * as animLib from './core/anim.js';
+import { validGameId, suggestGameId } from './core/sheet-export.js';
+import { hasCompression } from './core/png.js';
+import { el } from './ui/dom.js';
 
 const state = { toolId: 'pen', color: 0xff000000, mirror: false, filled: false };
 const settings = loadSettings();
@@ -190,6 +193,7 @@ const menu = mountMenu({
     if (r && r.patch) toast(TH.anim.dirModeDone[mode]);
   },
   exportPng: () => exportDialog(),
+  exportGame: () => gameExportDialog(),
   backup: () => doBackup(),
   restore: () => doRestore(),
 });
@@ -310,6 +314,7 @@ const home = mountHome(homeEl, {
   onCreate: (opts) => newProject(opts),
   onBackup: () => doBackup(),
   onRestore: () => doRestore(),
+  onExportGame: (entries) => runGameExport(entries),
 });
 
 // ---------- export PNG, backup, restore ----------
@@ -337,6 +342,67 @@ function exportDialog() {
       { label: F.exportBig(big), kind: 'primary', onClick: () => { run(big); } },
     ],
   });
+}
+
+// ---------- export for the game (character docs) ----------
+// Shared by the editor dialog and the Home dialog. Resolves true when a file was handed over.
+async function runGameExport(entries) {
+  const G = TH.game;
+  try {
+    const how = await exportGame(entries);
+    if (how === 'cancelled') return false;
+    toast(G.done);
+    return true;
+  } catch (err) {
+    console.error('game export failed', err);
+    toast(hasCompression() ? G.fail : G.noCompression, 'warn');
+    return false;
+  }
+}
+
+function gameExportDialog() {
+  if (!session.active || !animLib.isCharacter(session.doc)) return;
+  commitPending(getCtx);
+  const G = TH.game;
+  const doc = session.doc;
+  const input = el('input', {
+    class: 'field game-id', type: 'text', maxlength: '40', value: suggestGameId(doc.name, doc.gameId), 'aria-label': G.idLabel,
+    autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false',
+  });
+  const hint = el('p', { class: 'field-hint', text: G.idHint });
+  const err = el('p', { class: 'field-error', role: 'alert', hidden: true, text: G.idInvalid });
+  const body = el('div', { class: 'game-export' }, el('label', { class: 'name-row' }, el('span', { text: G.idLabel }), input), hint, err);
+  let okBtn = null;
+  const update = () => {
+    const ok = validGameId(input.value);
+    err.hidden = ok || input.value === '';
+    input.setAttribute('aria-invalid', String(!ok && input.value !== ''));
+    if (okBtn) okBtn.disabled = !ok;
+  };
+  const go = () => {
+    const id = input.value;
+    if (!validGameId(id)) return false;
+    doc.gameId = id;
+    emit('meta');
+    runGameExport([{ doc, id }]);
+    return true;
+  };
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && go()) modal.close();
+  });
+  const modal = openModal({
+    title: G.title,
+    body,
+    focus: '.game-id',
+    actions: [
+      { label: TH.modal.cancel, kind: 'plain' },
+      { label: G.export, kind: 'primary', onClick: () => go() },
+    ],
+  });
+  okBtn = modal.box.querySelector('.mbtn.primary');
+  update();
 }
 
 // Everything in the store, with the open project replaced by the live copy (so a backup keeps

@@ -244,7 +244,8 @@ button:disabled .icon { opacity: 0.45; }
 .seg-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
 .seg { height: 44px; font-size: 15px; padding: 0 6px; }
 .shapes-pop .seg-row { margin-top: 4px; }
-.menu-pop { top: calc(56px + var(--safe-t) + 6px); right: calc(8px + var(--safe-r)); width: 320px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; gap: 6px; animation-name: pop-in-down; }
+.menu-pop > * { flex-shrink: 0; }
+.menu-pop { top: calc(56px + var(--safe-t) + 6px); right: calc(8px + var(--safe-r)); width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 56px - var(--safe-t) - 14px - var(--safe-b)); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; animation-name: pop-in-down; }
 @keyframes pop-in-down { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .row-toggle { height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 15px; width: 100%; text-align: left; }
 .row-label { flex: 1; font-size: 15px; }
@@ -362,6 +363,9 @@ body:not([data-screen="home"]) > #home { display: none; }
 .home-head { display: flex; align-items: center; gap: 12px; height: 56px; padding: 4px 16px; box-sizing: border-box; box-shadow: 0 4px 0 var(--cloth-lo); position: sticky; top: 0; background: var(--bunker); z-index: 2; }
 .home-title { font-family: "Departure", monospace; font-weight: normal; font-size: 22px; line-height: 1; margin: 0; color: var(--chalk); }
 .cta { height: 48px; padding: 0 22px; }
+.home-head .cta, .home-title { white-space: nowrap; }
+.home-head { gap: 8px; }
+.home-head .cta { padding: 0 14px; }
 .cards { list-style: none; margin: 0; padding: 24px 16px 32px; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 16px; }
 .card { position: relative; background: var(--cloth); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo), 4px 4px 0 var(--cloth-lo); }
 .card-open { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px 10px 8px; background: none; text-align: left; color: var(--chalk); box-sizing: border-box; }
@@ -409,6 +413,19 @@ body:not([data-screen="home"]) > #home { display: none; }
 .choice { min-height: 56px; padding: 4px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--cloth); color: var(--chalk); font-size: 15px; box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }
 .choice-sub { font-family: "Departure", monospace; font-size: 11px; line-height: 14px; }
 .card-badge { position: absolute; top: 14px; left: 14px; padding: 2px 6px; font-size: 12px; line-height: 16px; background: var(--rune); color: var(--bunker); box-shadow: 2px 2px 0 var(--cloth-lo); pointer-events: none; }
+
+/* game export dialogs (editor menu and Home) */
+.field-hint { margin: 8px 0 0; font-size: 15px; line-height: 1.5; color: var(--dust); }
+.game-intro { margin: 0; font-size: 15px; line-height: 1.5; }
+.game-list .field-hint { margin: 6px 0 10px; }
+.game-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 4px 10px; padding: 6px 0; }
+.game-row .field-error { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 1.4; }
+.game-check { display: flex; align-items: center; gap: 10px; min-height: 48px; min-width: 0; }
+.game-name { font-family: "Departure", monospace; font-size: 18px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-pick { -webkit-appearance: none; appearance: none; flex: none; width: 44px; height: 44px; margin: 0; border: 0; border-radius: 0; background: var(--cloth-lo); box-shadow: inset 2px 2px 0 #000, inset -2px -2px 0 var(--cloth-hi); position: relative; }
+.game-pick:checked { background: var(--lantern); box-shadow: inset 2px 2px 0 #ffd98a, inset -2px -2px 0 #b9831a; }
+.game-pick:checked::after { content: ""; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; background: var(--bunker); }
+.game-export .name-row { margin-top: 0; }
 
 /* home secondary buttons + calm backup reminder */
 .cta.plain { background: var(--cloth); color: var(--chalk); box-shadow: inset 2px 2px 0 var(--cloth-hi), inset -2px -2px 0 var(--cloth-lo); }

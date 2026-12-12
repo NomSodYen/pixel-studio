@@ -76,6 +76,7 @@ export function mountMenu(api) {
       });
       return el('div', { class: 'row-group' }, el('span', { class: 'row-label', text: A.dirMode }), g);
     };
+    const isChar = !!(api.getDoc && api.getDoc() && api.getDoc().kind === 'character');
     const help = el('button', { class: 'row-btn', type: 'button', text: M.help });
     help.addEventListener('click', () => { close(); api.help(); });
     return el('div', { class: 'popover menu-pop', role: 'dialog', 'aria-label': TH.top.menu },
@@ -88,6 +89,7 @@ export function mountMenu(api) {
       dirRow(),
       row('menu-fit', M.fit, () => api.fit()),
       row('menu-export', M.exportPng, () => api.exportPng()),
+      isChar ? row('menu-game', M.exportGame, () => api.exportGame()) : null,
       row('menu-backup', M.backup, () => api.backup()),
       row('menu-restore', M.restore, () => api.restore()),
       help);

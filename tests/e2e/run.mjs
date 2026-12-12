@@ -4,6 +4,7 @@ import { chromium, webkit, devices } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../serve.mjs';
 import { parseBackup, serializeDoc } from '../../js/core/pxs.js';
@@ -1225,10 +1226,148 @@ async function charStray(b) {
   await browser.close();
 }
 
+// ---------- Task 11: export for the game ----------
+// Reads a PNG written by the app (filter 0 only): size, RGBA bytes and tEXt chunks.
+function decodePng(buf) {
+  let o = 8;
+  let w = 0, h = 0;
+  const idat = [];
+  const text = {};
+  const types = [];
+  while (o < buf.length) {
+    const len = buf.readUInt32BE(o);
+    const type = buf.toString('latin1', o + 4, o + 8);
+    const data = buf.subarray(o + 8, o + 8 + len);
+    types.push(type);
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'tEXt') { const z = data.indexOf(0); text[data.toString('latin1', 0, z)] = data.toString('latin1', z + 1); }
+    o += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) raw.copy(px, y * w * 4, y * (1 + w * 4) + 1, (y + 1) * (1 + w * 4));
+  return { w, h, px, text, types, filters: [...Array(h).keys()].every((y) => raw[y * (1 + w * 4)] === 0) };
+}
+const pngAt = (p, x, y) => [...p.px.subarray((y * p.w + x) * 4, (y * p.w + x) * 4 + 4)].join(',');
+const celRgba = (page, key, x, y) => page.evaluate(([key, x, y]) => {
+  const c = window.__ps.doc.layers[0].cels.get(key).get(x, y);
+  return [c & 255, (c >>> 8) & 255, (c >>> 16) & 255, c >>> 24].join(',');
+}, [key, x, y]);
+
+async function charExport(b) {
+  console.log(`-- charExport export for the game: one strip, batch from Home, gameId kept (${b.tag})`);
+  const { browser, page, errors } = await open(b);
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'Walker' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  await page.evaluate(() => window.__ps.gotoFrame('walk/right/1'));
+  await pen(page, [[3, 4], [12, 4]]);
+  await page.evaluate(() => window.__ps.gotoFrame('idle/down/0'));
+  await pen(page, [[5, 20], [9, 20]]);
+  const c34 = await celRgba(page, 'walk/right/1', 3, 4);
+  check('the stroke is opaque', c34.endsWith(',255'), c34);
+  await page.locator('#btn-menu').click();
+  check('the menu has ส่งออกเข้าเกม for a character', (await page.locator('#menu-game').textContent()) === 'ส่งออกเข้าเกม');
+  await page.locator('#menu-game').click();
+  await page.locator('.game-export').waitFor();
+  check('the dialog shows the hint text', (await page.locator('.field-hint').textContent()) === 'ใช้ a–z 0–9 และ _ เช่น walker');
+  check('the id is prefilled from the lower-cased name', (await page.locator('.game-id').inputValue()) === 'walker');
+  await page.locator('.game-id').fill('Bad-Id');
+  check('an invalid id shows the error and disables ส่งออก', await page.locator('.game-export .field-error').isVisible() && await page.locator('.mbtn.primary').isDisabled());
+  await page.locator('.game-id').fill('walker');
+  check('a valid id hides the error and enables ส่งออก', !(await page.locator('.game-export .field-error').isVisible()) && !(await page.locator('.mbtn.primary').isDisabled()));
+  const dl = await download(page, () => page.locator('.mbtn.primary').click());
+  check('the file is walker.png', dl.name === 'walker.png', dl.name);
+  const png = decodePng(fs.readFileSync(dl.file));
+  fs.copyFileSync(dl.file, path.join(OUT, 'game-walker.png')); // Task 13 runs place_zombie.py on this file
+  check('192x1280, chunks IHDR tEXt IDAT IEND, filter 0', png.w === 192 && png.h === 1280 && png.types.join() === 'IHDR,tEXt,IDAT,IEND' && png.filters, `${png.w}x${png.h} ${png.types}`);
+  const meta = JSON.parse(png.text['pixel-studio']);
+  check('the text is ASCII and parses', /^[\x00-\x7e]*$/.test(png.text['pixel-studio']) && meta.format === 'pixel-studio-sheet' && meta.version === 1);
+  check('rows and the strip entry', meta.rows.length === 40 && meta.rows[10] === 'walk_right' && meta.rows[39] === 'death_down_left'
+    && meta.strips.length === 1 && meta.strips[0].id === 'walker' && meta.strips[0].name === 'Walker' && meta.strips[0].template === 'human' && meta.strips[0].x === 0
+    && meta.strips[0].frames.walk === 4 && meta.strips[0].mirrored.join() === 'up_left,left,down_left', JSON.stringify(meta.strips));
+  check('the drawn pixel is at (35,324)', pngAt(png, 35, 324) === c34, pngAt(png, 35, 324));
+  check('left is its mirror: (60,452) and the far end (51,452)', pngAt(png, 60, 452) === c34 && pngAt(png, 51, 452) === c34 && pngAt(png, 61, 452) === '0,0,0,0');
+  check('idle/down/0 pixel (5,20) landed', pngAt(png, 5, 20).endsWith(',255') && pngAt(png, 5, 21) === '0,0,0,0');
+  check('human walk columns 4-5 are empty', await (async () => { for (let y = 8 * 32; y < 9 * 32; y++) for (let x = 128; x < 192; x++) if (pngAt(png, x, y) !== '0,0,0,0') return false; return true; })());
+  check('ส่งออก set gameId on the doc', (await page.evaluate(() => window.__ps.doc.gameId)) === 'walker');
+  // gameId survives a reload (autosave after 'meta')
+  await settle(page);
+  await page.reload();
+  await page.waitForFunction(() => window.__ps && document.body.dataset.screen === 'home');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  await page.locator('.card-open').click();
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor');
+  check('gameId is still walker after an IndexedDB reload', (await page.evaluate(() => window.__ps.doc.gameId)) === 'walker');
+  // release-1 PNG export: the open frame, with the frame file name
+  await page.evaluate(() => window.__ps.gotoFrame('walk/right/1'));
+  await page.locator('#btn-menu').click();
+  await page.locator('#menu-export').click();
+  const png1 = await download(page, () => page.locator('.mbtn.plain', { hasText: '1×' }).click());
+  check('PNG export of a character is named after the frame', png1.name === 'Walker_walk_right_1_32x32.png', png1.name);
+  check('the frame PNG is 32x32', decodePng(fs.readFileSync(png1.file)).w === 32);
+  // batch from Home: two characters, one file
+  await page.evaluate(() => window.__ps.newProject({ kind: 'character', name: 'Brute Two' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && window.__ps.doc.name === 'Brute Two');
+  await pen(page, [[7, 7], [9, 7]]);
+  const brute = await celRgba(page, 'idle/down/0', 7, 7);
+  await settle(page);
+  await toHome(page);
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+  check('the Home button ส่งออกเข้าเกม shows with characters', await page.locator('#btn-game').isVisible());
+  await page.locator('#btn-game').click();
+  await page.locator('.game-list').waitFor();
+  check('the dialog lists both characters, unchecked', (await page.locator('.game-row').count()) === 2 && (await page.locator('.game-pick:checked').count()) === 0 && await page.locator('.mbtn.primary').isDisabled());
+  const row = (name) => page.locator('.game-row', { has: page.locator('.game-name', { hasText: name }) });
+  check('Walker is prefilled with walker; Brute Two has no valid suggestion', (await row('Walker').locator('.game-id').inputValue()) === 'walker' && (await row('Brute Two').locator('.game-id').inputValue()) === '');
+  await row('Walker').locator('.game-pick').check();
+  await row('Brute Two').locator('.game-pick').check();
+  check('a checked row with an empty id keeps ส่งออก disabled', await page.locator('.mbtn.primary').isDisabled());
+  await row('Brute Two').locator('.game-id').fill('walker');
+  check('a duplicate id is flagged and disables ส่งออก', await row('Brute Two').locator('.field-error').isVisible() && await page.locator('.mbtn.primary').isDisabled());
+  await row('Brute Two').locator('.game-id').fill('brute');
+  check('unique valid ids enable ส่งออก', !(await page.locator('.mbtn.primary').isDisabled()));
+  const dl2 = await download(page, () => page.locator('.mbtn.primary').click());
+  check('the batch file is named pixel-studio-game-YYYYMMDD.png', /^pixel-studio-game-\d{8}\.png$/.test(dl2.name), dl2.name);
+  const p2 = decodePng(fs.readFileSync(dl2.file));
+  const m2 = JSON.parse(p2.text['pixel-studio']);
+  check('384x1280 with two strips at x 0 and 192', p2.w === 384 && p2.h === 1280 && m2.strips.length === 2 && m2.strips[0].x === 0 && m2.strips[1].x === 192, `${p2.w}x${p2.h} ${JSON.stringify(m2.strips.map((s) => [s.id, s.x]))}`);
+  const bi = m2.strips.findIndex((s) => s.id === 'brute');
+  const wi = m2.strips.findIndex((s) => s.id === 'walker');
+  check('each strip holds its own character', bi >= 0 && wi >= 0 && pngAt(p2, m2.strips[bi].x + 7, 7) === brute && pngAt(p2, m2.strips[wi].x + 7, 7) === '0,0,0,0' && pngAt(p2, m2.strips[wi].x + 35, 324) === c34);
+  check('the new id was saved on the project', (await page.evaluate(async () => {
+    const list = await window.__ps.store.listProjects();
+    const p = list.find((x) => x.name === 'Brute Two');
+    const d = await window.__ps.store.loadProject(p.id);
+    return `${p.gameId}/${d.gameId}`;
+  })) === 'brute/brute');
+  // an image doc keeps its release-1 file name and the Home button hides with no characters
+  await page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'pic' }));
+  await page.waitForFunction(() => document.body.dataset.screen === 'editor' && window.__ps.doc.name === 'pic');
+  await pen(page, [[2, 2], [6, 2]]);
+  await page.locator('#btn-menu').click();
+  check('an image doc has no ส่งออกเข้าเกม in the menu', (await page.locator('#menu-game').count()) === 0);
+  await page.locator('#menu-export').click();
+  const pngImg = await download(page, () => page.locator('.mbtn.plain', { hasText: '1×' }).click());
+  check('an image doc keeps pic_16x16.png', pngImg.name === 'pic_16x16.png', pngImg.name);
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+  {
+    const f = await open(b);
+    await f.page.evaluate(() => window.__ps.newProject({ w: 16, h: 16, name: 'solo' }));
+    await f.page.waitForFunction(() => document.body.dataset.screen === 'editor');
+    await settle(f.page);
+    await toHome(f.page);
+    check('no ส่งออกเข้าเกม button when there is no character', !(await f.page.locator('#btn-game').isVisible()));
+    await f.browser.close();
+  }
+}
+
 try {
   for (const b of BROWSERS) {
     console.log(`== ${b.tag}`);
-    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid, charHome, charStray]) {
+    for (const s of [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, charStore, charStrip, charDirs, charPreview, charGrid, charHome, charStray, charExport]) {
+      if (process.env.E2E_ONLY && s.name !== process.env.E2E_ONLY) continue; // e.g. E2E_ONLY=charExport node tests/e2e/run.mjs
       try { await s(b); } catch (err) { failures++; console.log(`  FAIL ${s.name} threw: ${err.message.split('\n')[0]}`); }
     }
   }

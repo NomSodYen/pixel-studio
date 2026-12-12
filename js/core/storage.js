@@ -191,7 +191,10 @@ export async function openStore() {
     async listProjects() {
       const all = await run('readonly', (s) => req(s.getAll()));
       return all
-        .map(({ id, name, updatedAt, thumb, kind }) => ({ id, name, updatedAt, thumb, kind: kind || 'image' }))
+        .map(({ id, name, updatedAt, thumb, kind, meta }) => ({
+          id, name, updatedAt, thumb, kind: kind || 'image',
+          ...(kind === 'character' ? { gameId: (meta && typeof meta.gameId === 'string' && meta.gameId) || '' } : {}),
+        }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async deleteProject(id) {

@@ -38,8 +38,19 @@ function chunk(type, data) {
   return out;
 }
 
+// tEXt payload: keyword, NUL, text. Both Latin-1 (PNG spec); the keyword is 1-79 printable characters.
+function textChunk(keyword, text) {
+  if (!/^[\x20-\x7e\xa1-\xff]{1,79}$/.test(keyword)) throw new Error('png tEXt keyword must be 1-79 Latin-1 characters');
+  if (typeof text !== 'string' || /[^\x01-\xff]/.test(text)) throw new Error('png tEXt text must be Latin-1');
+  const bytes = new Uint8Array(keyword.length + 1 + text.length);
+  for (let i = 0; i < keyword.length; i++) bytes[i] = keyword.charCodeAt(i);
+  for (let i = 0; i < text.length; i++) bytes[keyword.length + 1 + i] = text.charCodeAt(i);
+  return chunk('tEXt', bytes);
+}
+
 // img: PixelImage (data = Uint32 packed ABGR, i.e. bytes r,g,b,a on little-endian machines)
-export async function encodePng(img) {
+// text: optional { keyword: string } written as tEXt chunks right after IHDR (none by default).
+export async function encodePng(img, { text } = {}) {
   const { w, h } = img;
   const src = new Uint8Array(img.data.buffer, img.data.byteOffset, w * h * 4);
   const raw = new Uint8Array(h * (1 + w * 4));
@@ -50,7 +61,9 @@ export async function encodePng(img) {
   ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
   const parts = [
     Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
-    chunk('IHDR', ihdr), chunk('IDAT', await zlib(raw)), chunk('IEND', new Uint8Array(0)),
+    chunk('IHDR', ihdr),
+    ...Object.entries(text || {}).map(([k, v]) => textChunk(k, v)),
+    chunk('IDAT', await zlib(raw)), chunk('IEND', new Uint8Array(0)),
   ];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;

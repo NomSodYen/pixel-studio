@@ -6,6 +6,7 @@ import { openModal, toast } from './feedback.js';
 import { backupDue } from '../core/files.js';
 import { getLastBackupAt } from './files.js';
 import { SHEET } from '../core/sheet-spec.js';
+import { validGameId, suggestGameId } from '../core/sheet-export.js';
 
 // ---------- Thai dates ----------
 const MIN = 60000, HOUR = 3600000;
@@ -45,7 +46,9 @@ export function mountHome(root, api) {
   const restoreBtn = el('button', { class: 'cta plain', id: 'btn-restore', type: 'button', text: TH.menu.restore });
   backupBtn.addEventListener('click', () => api.onBackup());
   restoreBtn.addEventListener('click', () => api.onRestore());
-  const head = el('header', { class: 'home-head' }, el('h1', { class: 'home-title', text: H.title }), el('span', { class: 'spacer' }), restoreBtn, backupBtn, newBtn);
+  const gameBtn = el('button', { class: 'cta plain', id: 'btn-game', type: 'button', hidden: true, text: TH.game.title });
+  gameBtn.addEventListener('click', () => gameDialog());
+  const head = el('header', { class: 'home-head' }, el('h1', { class: 'home-title', text: H.title }), el('span', { class: 'spacer' }), restoreBtn, backupBtn, gameBtn, newBtn);
   const list = el('ul', { class: 'cards' });
   const empty = el('p', { class: 'home-empty', text: H.empty });
   // calm reminder, not an alarm; "ไว้ก่อน" hides it until the app is reopened
@@ -75,6 +78,7 @@ export function mountHome(root, api) {
     list.replaceChildren();
     empty.hidden = projects.length > 0;
     renderRemind();
+    gameBtn.hidden = !projects.some((p) => p.kind === 'character');
     const now = Date.now();
     for (const p of projects) {
       const thumb = p.thumb
@@ -171,6 +175,79 @@ export function mountHome(root, api) {
       await refresh();
       toast(H.copied);
     } catch { toast(H.saveFail, 'warn'); }
+  }
+
+  // Batch export: tick characters, give each a unique valid game id, one PNG for all of them.
+  function gameDialog() {
+    const G = TH.game;
+    const chars = projects.filter((p) => p.kind === 'character');
+    if (!chars.length) return;
+    const rows = chars.map((p) => {
+      const check = el('input', { class: 'game-pick', type: 'checkbox', 'aria-label': G.pick(p.name) });
+      const idIn = el('input', {
+        class: 'field game-id', type: 'text', maxlength: '40', value: suggestGameId(p.name, p.gameId), 'aria-label': `${G.idLabel}: ${p.name}`,
+        autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false',
+      });
+      const msg = el('p', { class: 'field-error', role: 'alert', hidden: true });
+      const line = el('div', { class: 'game-row' },
+        el('label', { class: 'game-check' }, check, el('span', { class: 'game-name', text: p.name })),
+        idIn, msg);
+      idIn.addEventListener('keydown', (e) => e.stopPropagation());
+      for (const x of [check, idIn]) x.addEventListener(x === check ? 'change' : 'input', () => update());
+      return { p, check, idIn, msg, line };
+    });
+    const hint = el('p', { class: 'field-hint', text: G.idHint });
+    const body = el('div', { class: 'game-export game-list' }, el('p', { class: 'game-intro', text: G.homeBody }), hint, ...rows.map((r) => r.line));
+    let goBtn = null;
+    function update() {
+      const picked = rows.filter((r) => r.check.checked);
+      const seen = new Map();
+      for (const r of picked) seen.set(r.idIn.value, (seen.get(r.idIn.value) || 0) + 1);
+      let ok = picked.length > 0;
+      for (const r of rows) {
+        const on = r.check.checked;
+        const v = r.idIn.value;
+        const bad = on && !validGameId(v);
+        const dup = on && !bad && seen.get(v) > 1;
+        r.msg.hidden = !(bad && v !== '') && !dup;
+        r.msg.textContent = dup ? G.idDuplicate : G.idInvalid;
+        r.idIn.setAttribute('aria-invalid', String(bad && v !== '' || dup));
+        if (bad || dup) ok = false;
+      }
+      if (goBtn) goBtn.disabled = !ok;
+    }
+    async function go() {
+      const picked = rows.filter((r) => r.check.checked);
+      toast(G.loading);
+      const store = api.getStore();
+      try {
+        const entries = [];
+        for (const r of picked) {
+          const doc = await store.loadProject(r.p.id); // one at a time: a character can hold hundreds of cels
+          const id = r.idIn.value;
+          if (doc.gameId !== id) {
+            doc.gameId = id; // on the loaded doc itself: the layers' accessors are bound to this object
+            await store.saveProject(doc, r.p.thumb);
+          }
+          entries.push({ doc, id });
+        }
+        await refresh();
+        await api.onExportGame(entries);
+      } catch {
+        toast(G.loadFail, 'warn');
+      }
+    }
+    const modal = openModal({
+      title: G.title,
+      body,
+      focus: '.game-pick',
+      actions: [
+        { label: TH.modal.cancel, kind: 'plain' },
+        { label: G.export, kind: 'primary', onClick: () => { go(); } },
+      ],
+    });
+    goBtn = modal.box.querySelector('.mbtn.primary');
+    update();
   }
 
   function newSheet() {
@@ -283,5 +360,5 @@ export function mountHome(root, api) {
   }
 
   newBtn.addEventListener('click', newSheet);
-  return { refresh, closePop, newSheet };
+  return { refresh, closePop, newSheet, gameDialog };
 }

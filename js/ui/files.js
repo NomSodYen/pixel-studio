@@ -1,7 +1,9 @@
 // Browser side of export / backup / restore: PNG encoding, share-or-download, the file picker,
 // lastBackupAt bookkeeping. The pure decisions live in core/files.js.
 import { flatten } from '../core/doc.js';
-import { scaleNearest, exportFileName, backupFileName, planRestore } from '../core/files.js';
+import { isCharacter, parseFrameKey } from '../core/anim.js';
+import { buildGameSheet, metaText, gameFileName } from '../core/sheet-export.js';
+import { scaleNearest, exportFileName, backupFileName, planRestore, safeFileName } from '../core/files.js';
 import { serializeBackup, parseBackupObject, parseDocObject, parseJsonText } from '../core/pxs.js';
 import { encodePng, hasCompression } from '../core/png.js';
 import { TH } from './strings-th.js';
@@ -64,9 +66,25 @@ export async function deliver(blob, filename) {
   return 'downloaded';
 }
 
+// Image docs: <name>_<w>x<h>[_<k>x].png. Character docs: <name>_<anim>_<dir>_<index>_32x32[_<k>x].png (the open frame).
+export function pngFileName(doc, scale) {
+  const k = isCharacter(doc) ? parseFrameKey(doc.frame) : null;
+  if (!k) return exportFileName(doc.name, doc.w, doc.h, scale);
+  return exportFileName(`${safeFileName(doc.name)}_${k.anim}_${k.dir}_${k.index}`, doc.w, doc.h, scale);
+}
+
 export async function exportPng(doc, scale) {
   const blob = await renderPngBlob(doc, scale);
-  return deliver(blob, exportFileName(doc.name, doc.w, doc.h, scale));
+  return deliver(blob, pngFileName(doc, scale));
+}
+
+// entries: [{ doc, id }] (character docs). One PNG with the metadata in a tEXt chunk. Throws without CompressionStream
+// (a canvas cannot write the chunk); the caller shows a toast.
+export async function exportGame(entries) {
+  if (!hasCompression()) throw new Error('CompressionStream unavailable');
+  const { img, meta } = buildGameSheet(entries);
+  const png = await encodePng(img, { text: { 'pixel-studio': metaText(meta) } });
+  return deliver(new Blob([png], { type: 'image/png' }), gameFileName(entries, new Date()));
 }
 
 // entries: [{ doc, updatedAt }]. Records lastBackupAt unless the user cancelled the share sheet.
